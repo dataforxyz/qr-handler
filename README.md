@@ -16,7 +16,9 @@ the listed tools). Launch it from your app launcher and:
 - ✍️ **Create a QR code** — choose Wi-Fi, website/link, plain text, email,
   phone call, SMS, or contact card.
 
-Wi-Fi connect/share uses **iwd** (`iwctl`). QR creation and inspection are generic.
+Wi-Fi connect/share uses **NetworkManager** (`nmcli`), as used by Omarchy Quattro.
+QR creation and inspection are generic. Menus use Omarchy’s native picker, with
+Walker as a fallback on older installations.
 
 ## Screenshot
 
@@ -41,7 +43,7 @@ cd qr-handler
 ```
 
 This copies `qr-handler` to `~/.local/bin/` and a launcher entry to
-`~/.local/share/applications/`. Search **"qr"** in your launcher (e.g. walker via
+`~/.local/share/applications/`. Search **"qr"** in your launcher (via
 Super+Space) to run it. Uninstall with `./uninstall.sh`.
 
 ## Dependencies
@@ -49,7 +51,7 @@ Super+Space) to run it. Uninstall with `./uninstall.sh`.
 Arch package names:
 
 ```bash
-sudo pacman -S --needed qrencode zbar grim slurp imv imagemagick wl-clipboard libnotify
+sudo pacman -S --needed qrencode zbar grim slurp imv imagemagick wl-clipboard libnotify networkmanager
 ```
 
 | Tool | Used for |
@@ -61,24 +63,37 @@ sudo pacman -S --needed qrencode zbar grim slurp imv imagemagick wl-clipboard li
 | `imagemagick` (`magick`) | captioning the QR with SSID/password |
 | `wl-clipboard` (`wl-copy`) | copying passwords / generated payloads / decoded text |
 | `libnotify` (`notify-send`) | success / failure notifications |
-| `iwd` (`iwctl`) | Wi-Fi connect & reading the saved passphrase (Wi-Fi features only) |
+| `networkmanager` (`nmcli`) | Wi-Fi connection and active-profile credential access |
+| `omarchy-menu-select` + `omarchy-menu-input` | native Omarchy menus (or `walker` fallback) |
 
 The caption font is whatever `fc-match` resolves for `JetBrainsMono:bold`,
 falling back to your system monospace.
 
 ## Notes
 
-- **Reading your current Wi-Fi credential** needs root (iwd stores it under
-  `/var/lib/iwd/`), so "Show my Wi-Fi login QR" triggers a `pkexec` prompt.
-  When iwd retained the original passphrase, the QR and caption show it normally.
-  Some profiles contain only a derived 64-hex `PreSharedKey`; that one-way value
-  cannot be turned back into the original password, even as root, but it is an
-  equivalent WPA credential. The tool puts that network key in the QR and copies
-  it to the clipboard. Most Wi-Fi QR readers accept raw WPA keys; devices that do
-  not will still require manual entry of the original password.
+- **Sharing your current Wi-Fi credential** reads the active NetworkManager
+  profile using `nmcli --show-secrets`. NetworkManager applies its normal access
+  checks; the tool does not read root-owned profile files directly. If the saved
+  password is unavailable, enter it manually. Open networks need no password.
+  WPA personal and SAE profiles are supported for sharing; enterprise profiles
+  require their normal setup. A saved 64-hex WPA key is shared as stored; some QR
+  readers may still require the original password.
+- Wi-Fi joins support hidden networks and escaped network names/passwords. Only
+  the explicit connect actions change the connection; inspecting a QR does not.
+- Generated QR images (including credentials) are removed when the image viewer
+  exits. Screen captures are removed after decoding. Shared passwords remain in
+  the clipboard until replaced or cleared.
 - Camera defaults to `/dev/video0`. Edit the script if your webcam is elsewhere.
 - Designed for installs where `~/.local/bin` is on `PATH`.
 
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+## Development checks
+
+Run `bash -n qr-handler install.sh uninstall.sh` and
+`python3 tests/test_networkmanager.py`. The tests use synthetic profiles and
+mocked commands; they do not read saved Wi-Fi secrets, connect to networks,
+or open camera/display windows. Real camera scanning and Wi-Fi joining still
+need a hands-on check.

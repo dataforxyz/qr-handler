@@ -25,14 +25,14 @@ echo "  $ICON_DIR/qr-handler.png"
 
 # Friendly dependency check (Arch package names in parentheses).
 miss=()
-for c in qrencode zbarimg zbarcam grim slurp imv magick wl-copy notify-send; do
+for c in qrencode zbarimg zbarcam grim slurp imv magick wl-copy notify-send nmcli; do
   command -v "$c" >/dev/null || miss+=("$c")
 done
 if ((${#miss[@]})); then
   echo
   echo "Missing optional tools: ${miss[*]}"
-  echo "On Arch:  sudo pacman -S --needed qrencode zbar grim slurp imv imagemagick wl-clipboard libnotify"
-  echo "Wi-Fi connect uses iwd (iwctl); ensure it is installed/running for the login features."
+  echo "On Arch:  sudo pacman -S --needed qrencode zbar grim slurp imv imagemagick wl-clipboard libnotify networkmanager"
+  echo "Wi-Fi connect/share needs NetworkManager running. Menus need Omarchy native pickers or Walker."
 fi
 echo
 echo "Done. Launch it from your app launcher (search \"qr\"), or run: qr-handler"
