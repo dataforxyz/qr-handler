@@ -18,7 +18,7 @@ the listed tools). Launch it from your app launcher and:
 
 Wi-Fi connect/share uses **NetworkManager** (`nmcli`), as used by Omarchy Quattro.
 QR creation and inspection are generic. Menus use Omarchy’s native picker, with
-Walker as a fallback on older installations.
+Walker is needed only as a fallback on older Omarchy releases or other desktops.
 
 ## Screenshot
 
@@ -42,6 +42,11 @@ cd qr-handler
 ./install.sh
 ```
 
+The `main` branch targets Omarchy Quattro and NetworkManager. The previous version is preserved
+as [`archive/pre-quattro-20261115`](https://github.com/dataforxyz/qr-handler/tree/archive/pre-quattro-20261115).
+To inspect that historical version, run `git switch --detach archive/pre-quattro-20261115` after
+cloning. It is an archive, not a maintained branch.
+
 This copies `qr-handler` to `~/.local/bin/` and a launcher entry to
 `~/.local/share/applications/`. Search **"qr"** in your launcher (via
 Super+Space) to run it. Uninstall with `./uninstall.sh`.
@@ -64,7 +69,7 @@ sudo pacman -S --needed qrencode zbar grim slurp imv imagemagick wl-clipboard li
 | `wl-clipboard` (`wl-copy`) | copying passwords / generated payloads / decoded text |
 | `libnotify` (`notify-send`) | success / failure notifications |
 | `networkmanager` (`nmcli`) | Wi-Fi connection and active-profile credential access |
-| `omarchy-menu-select` + `omarchy-menu-input` | native Omarchy menus (or `walker` fallback) |
+| `omarchy-menu-select` + `omarchy-menu-input` | native menus supplied by Omarchy Quattro; Walker is the fallback on older releases or other desktops |
 
 The caption font is whatever `fc-match` resolves for `JetBrainsMono:bold`,
 falling back to your system monospace.
