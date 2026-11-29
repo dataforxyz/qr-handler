@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.Basic as Basic
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
@@ -208,14 +209,45 @@ ApplicationWindow {
         }
     }
 
-    component Field: TextField {
+    component Field: Basic.TextField {
+        id: field
         Layout.fillWidth: true
         enabled: !backend.busy
-        implicitHeight: 44
+        implicitHeight: 48
         font.pixelSize: 14
         selectByMouse: true
         color: theme.foreground
-        placeholderTextColor: activeFocus ? theme.accent : window.muted
+        placeholderTextColor: "transparent"
+        leftPadding: 12
+        rightPadding: 12
+        topPadding: 20
+        bottomPadding: 5
+        background: Rectangle {
+            color: window.color
+            border.color: field.activeFocus ? theme.accent : window.line
+            radius: theme.radius
+        }
+        Label {
+            x: field.leftPadding
+            y: 5
+            width: field.availableWidth
+            text: field.placeholderText
+            color: field.activeFocus ? theme.accent : window.muted
+            font.pixelSize: 11
+            elide: Text.ElideRight
+        }
+        onActiveFocusChanged: {
+            if (!activeFocus)
+                return
+            const viewport = editor.contentItem
+            const top = field.mapToItem(viewport.contentItem, 0, 0).y - 8
+            const bottom = top + field.height + 16
+            if (top < viewport.contentY)
+                viewport.contentY = Math.max(0, top)
+            else if (bottom > viewport.contentY + viewport.height)
+                viewport.contentY = Math.max(0, Math.min(viewport.contentHeight - viewport.height,
+                                                        bottom - viewport.height))
+        }
     }
 
     Dialog {
@@ -224,8 +256,9 @@ ApplicationWindow {
         anchors.centerIn: parent
         width: 410
         title: qsTr("Keyboard shortcuts")
+        header: null
         modal: true
-        standardButtons: Dialog.Close
+        padding: 20
         background: Rectangle {
             color: window.panel
             border.color: window.line
@@ -233,7 +266,14 @@ ApplicationWindow {
         }
         Overlay.modal: Rectangle { color: "#99000000" }
         contentItem: ColumnLayout {
-            spacing: 9
+            spacing: 12
+            Label {
+                text: help.title
+                color: theme.foreground
+                font.pixelSize: 19
+                font.weight: Font.DemiBold
+                Layout.bottomMargin: 4
+            }
             Repeater {
                 model: [
                     [qsTr("Scan"), "Alt+1"], [qsTr("Create"), "Alt+2"], [qsTr("Share Wi-Fi"), "Alt+3"],
@@ -246,6 +286,12 @@ ApplicationWindow {
                     Caption { text: modelData[0]; Layout.fillWidth: true }
                     Label { text: modelData[1]; font.family: "monospace"; color: theme.accent }
                 }
+            }
+            Action {
+                text: qsTr("Close")
+                Layout.alignment: Qt.AlignRight
+                Layout.topMargin: 4
+                onClicked: help.close()
             }
         }
     }
@@ -329,11 +375,24 @@ ApplicationWindow {
                     id: editor
                     anchors.fill: parent
                     anchors.margins: 23
+                    anchors.bottomMargin: generateButton.visible ? 23 + generateButton.height + 12 : 23
+                    leftPadding: mirrored ? 10 : 0
+                    rightPadding: mirrored ? 0 : 10
                     contentWidth: availableWidth
+                    contentHeight: editorContents.implicitHeight
                     clip: true
                     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                    ScrollBar.vertical: ScrollBar {
+                        parent: editor
+                        x: editor.mirrored ? 0 : editor.width - width
+                        width: 7
+                        height: editor.availableHeight
+                        policy: editor.contentHeight > editor.availableHeight + 1
+                                ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+                    }
 
                     ColumnLayout {
+                        id: editorContents
                         width: editor.availableWidth
                         spacing: 12
 
@@ -461,13 +520,6 @@ ApplicationWindow {
                                 enabled: !backend.busy
                                 text: qsTr("Hidden network")
                             }
-                            Action {
-                                Layout.fillWidth: true
-                                primary: true
-                                text: qsTr("Generate QR code")
-                                enabled: !backend.busy && (!window.savedPasswordRequired || second.text.length > 0)
-                                onClicked: window.generate()
-                            }
                         }
 
                         ColumnLayout {
@@ -493,6 +545,18 @@ ApplicationWindow {
                             }
                         }
                     }
+                }
+                Action {
+                    id: generateButton
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    anchors.margins: 23
+                    visible: window.page === 1
+                    primary: true
+                    text: qsTr("Generate QR code")
+                    enabled: !backend.busy && (!window.savedPasswordRequired || second.text.length > 0)
+                    onClicked: window.generate()
                 }
             }
 
