@@ -6,6 +6,7 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QImage>
+#include <QRegularExpression>
 #include <QUrl>
 #include <QXmlStreamReader>
 #include <signal.h>
@@ -175,7 +176,12 @@ void Backend::create(const QString &type, const QVariantMap &values)
             value += ";H:true";
         value += ";;";
     } else if (type == "url") {
-        if (!value.contains("://"))
+        const QString inputScheme = QUrl(first, QUrl::StrictMode).scheme();
+        // QUrl reads the host as a scheme for a bare address such as localhost:8080.
+        static const QRegularExpression hostAndPort(R"(^[a-zA-Z0-9.-]+:[0-9]+(?:[/?#]|$))");
+        const bool bareHostAndPort = inputScheme != "http" && inputScheme != "https" &&
+            hostAndPort.match(first).hasMatch();
+        if (inputScheme.isEmpty() || bareHostAndPort)
             value.prepend("https://");
         const QUrl destination(value, QUrl::StrictMode);
         const auto scheme = destination.scheme();
