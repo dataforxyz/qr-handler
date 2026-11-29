@@ -21,7 +21,9 @@ public:
     ~Backend() override;
     void retranslate();
     Q_INVOKABLE void create(const QString &type, const QVariantMap &values);
-    Q_INVOKABLE void scan(bool camera, const QString &device);
+    Q_INVOKABLE void scan(bool camera, const QString &device,
+                          const QString &exposure = QString(),
+                          const QString &resolution = QString());
     Q_INVOKABLE void cancelCamera();
     Q_INVOKABLE void share();
     Q_INVOKABLE void join();

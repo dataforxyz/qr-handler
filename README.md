@@ -35,8 +35,11 @@ run `qr-handler`.
 
 Choose **Enlarge QR code** if a dense QR is difficult to scan.
 
-The camera defaults to `/dev/video0`. Enter another camera path in **Scan** if
-needed. For screen capture, use a Wayland compositor that supports `grim`
+Open **Scan → Camera settings** to choose a device, exposure, or resolution
+for the next scan. Try **Reduce glare** for a washed-out code and **Low light**
+for a dark scene. Resolution is requested from the camera driver. Manual
+exposure requires V4L2 support, and the app restores the prior exposure when the
+scan ends. The device defaults to `/dev/video0`. For screen capture, use a Wayland compositor that supports `grim`
 and `slurp`, such as Hyprland.
 
 Scan results stay in the window until you scan again, switch workflows, or close
@@ -70,6 +73,7 @@ for script in qr-handler install.sh uninstall.sh bin/build bin/install; do
   bash -n "$script" || break
 done
 python3 tests/test_networkmanager.py
+python3 tests/test_camera.py
 ```
 
 The native window uses Qt 6 Quick, `qrencode`, ZBar, `grim`, `slurp`, and

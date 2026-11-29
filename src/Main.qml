@@ -33,7 +33,7 @@ ApplicationWindow {
     readonly property bool hasRead: backend.kind.length > 0
     readonly property bool working: backend.busy || capturingScreen
     readonly property bool compact: height < 650
-    readonly property bool dialogOpen: help.visible || expandedQr.visible
+    readonly property bool dialogOpen: help.visible || expandedQr.visible || cameraSettings.visible
     readonly property bool editing: activeFocusItem instanceof TextInput || activeFocusItem instanceof TextEdit
     readonly property var tabs: [qsTr("Scan"), qsTr("Create"), qsTr("Share Wi-Fi")]
     readonly property var types: [
@@ -99,6 +99,12 @@ ApplicationWindow {
         capturingScreen = true
         window.hide()
         captureDelay.start()
+    }
+
+    function startCamera() {
+        if (!working)
+            backend.scan(true, cameraDevice.text.trim(),
+                         cameraExposure.currentValue, cameraResolution.currentValue)
     }
 
     function revealField(item) {
@@ -233,6 +239,7 @@ ApplicationWindow {
 
     component Field: Basic.TextField {
         id: field
+        property bool scrollOnFocus: true
         Layout.fillWidth: true
         enabled: !window.working
         implicitHeight: 48
@@ -258,7 +265,7 @@ ApplicationWindow {
             font.pixelSize: 11
             elide: Text.ElideRight
         }
-        onActiveFocusChanged: if (activeFocus) window.revealField(field)
+        onActiveFocusChanged: if (activeFocus && scrollOnFocus) window.revealField(field)
         onAccepted: if (window.page === 1) window.generate()
     }
 
@@ -306,6 +313,84 @@ ApplicationWindow {
                 Layout.alignment: Qt.AlignHCenter
                 text: qsTr("Close")
                 onClicked: expandedQr.close()
+            }
+        }
+    }
+
+    Dialog {
+        id: cameraSettings
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: 410
+        padding: 20
+        modal: true
+        header: null
+        background: Rectangle {
+            color: window.panel
+            border.color: window.line
+            radius: theme.radius
+        }
+        Overlay.modal: Rectangle { color: "#99000000" }
+        contentItem: ColumnLayout {
+            spacing: 10
+            Label {
+                text: qsTr("Camera settings")
+                color: theme.foreground
+                font.pixelSize: 19
+                font.weight: Font.DemiBold
+            }
+            Field {
+                id: cameraDevice
+                scrollOnFocus: false
+                placeholderText: qsTr("Camera device (defaults to /dev/video0)")
+                Accessible.name: qsTr("Camera device")
+            }
+            Caption { text: qsTr("Exposure") }
+            ComboBox {
+                id: cameraExposure
+                Layout.fillWidth: true
+                Accessible.name: qsTr("Exposure")
+                textRole: "label"
+                valueRole: "value"
+                model: [
+                    { label: qsTr("Camera default"), value: "auto" },
+                    { label: qsTr("Reduce glare"), value: "glare" },
+                    { label: qsTr("Low light"), value: "low-light" }
+                ]
+            }
+            Caption { text: qsTr("Resolution") }
+            ComboBox {
+                id: cameraResolution
+                Layout.fillWidth: true
+                Accessible.name: qsTr("Resolution")
+                textRole: "label"
+                valueRole: "value"
+                model: [
+                    { label: qsTr("Camera default"), value: "" },
+                    { label: "640 × 480", value: "640x480" },
+                    { label: "1280 × 720", value: "1280x720" },
+                    { label: "1920 × 1080", value: "1920x1080" }
+                ]
+            }
+            Caption {
+                Layout.fillWidth: true
+                text: qsTr("Settings apply to the next scan. Tilt a reflective code slightly to move glare off it.")
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                Action {
+                    text: qsTr("Close")
+                    onClicked: cameraSettings.close()
+                }
+                Action {
+                    text: qsTr("Scan with camera")
+                    primary: true
+                    onClicked: {
+                        cameraSettings.close()
+                        window.startCamera()
+                    }
+                }
             }
         }
     }
@@ -531,13 +616,14 @@ ApplicationWindow {
                                     if (backend.cameraRunning)
                                         backend.cancelCamera()
                                     else
-                                        backend.scan(true, cameraDevice.text.trim())
+                                        window.startCamera()
                                 }
                             }
-                            Field {
-                                id: cameraDevice
-                                placeholderText: qsTr("Camera device (defaults to /dev/video0)")
-                                Accessible.name: qsTr("Camera device")
+                            Action {
+                                Layout.fillWidth: true
+                                text: qsTr("Camera settings")
+                                enabled: !window.working
+                                onClicked: cameraSettings.open()
                             }
                         }
 

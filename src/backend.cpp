@@ -7,11 +7,23 @@
 #include <QGuiApplication>
 #include <QImage>
 #include <QRegularExpression>
+#include <QTimer>
 #include <QUrl>
 #include <QXmlStreamReader>
 #include <signal.h>
 
 namespace {
+void stopProcess(QProcess *process, int signal)
+{
+    const auto pid = process->processId();
+    if (pid > 0 && ::kill(-pid, signal) == 0)
+        return;
+    if (signal == SIGTERM)
+        process->terminate();
+    else
+        process->kill();
+}
+
 QString wifiEscape(QString value)
 {
     value.replace("\\", "\\\\");
@@ -77,11 +89,11 @@ Backend::~Backend()
 {
     if (activeProcess && activeProcess->state() != QProcess::NotRunning) {
         activeProcess->disconnect(this);
-        const auto pid = activeProcess->processId();
-        if (pid > 0)
-            ::kill(-pid, SIGKILL);
-        activeProcess->kill();
-        activeProcess->waitForFinished(500);
+        stopProcess(activeProcess, SIGTERM);
+        if (!activeProcess->waitForFinished(cameraProcess ? 2500 : 500)) {
+            stopProcess(activeProcess, SIGKILL);
+            activeProcess->waitForFinished(500);
+        }
     }
 }
 
@@ -221,7 +233,8 @@ void Backend::create(const QString &type, const QVariantMap &values)
     generate(value);
 }
 
-void Backend::scan(bool camera, const QString &device)
+void Backend::scan(bool camera, const QString &device, const QString &exposure,
+                   const QString &resolution)
 {
     if (busy)
         return;
@@ -229,13 +242,16 @@ void Backend::scan(bool camera, const QString &device)
     message = camera ? tr("Point the camera at a QR code. Press Esc in the preview to cancel.")
                      : tr("Select the area containing the QR code.");
     cameraCanceled = false;
-    auto *process = run(helper, {camera ? "_camera" : "_screen", device}, {},
+    const QStringList arguments = camera ? QStringList{"_camera", device, exposure, resolution}
+                                         : QStringList{"_screen"};
+    auto *process = run(helper, arguments, {},
         [this, camera](int code, const QByteArray &output, const QString &error) {
             cameraProcess = nullptr;
             QString decoded;
             QString problem = helperStatus(error);
             if (cameraCanceled) {
-                problem = tr("Camera scan canceled.");
+                if (problem.isEmpty())
+                    problem = tr("Camera scan canceled.");
             } else if (code == 0 && camera) {
                 QByteArray data = output;
                 if (data.endsWith('\n'))
@@ -273,7 +289,7 @@ void Backend::scan(bool camera, const QString &device)
             if (!decoded.isEmpty()) {
                 payload = decoded;
                 classify();
-                finish({});
+                finish(problem);
             } else {
                 if (problem.isEmpty()) {
                     problem = camera && code != 0
@@ -292,9 +308,14 @@ void Backend::scan(bool camera, const QString &device)
 
 void Backend::cancelCamera()
 {
-    if (cameraProcess) {
+    if (cameraProcess && !cameraCanceled) {
         cameraCanceled = true;
-        cameraProcess->kill();
+        auto *process = cameraProcess;
+        stopProcess(process, SIGTERM);
+        QTimer::singleShot(2500, process, [process] {
+            if (process->state() != QProcess::NotRunning)
+                stopProcess(process, SIGKILL);
+        });
     }
 }
 

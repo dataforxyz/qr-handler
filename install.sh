@@ -72,8 +72,8 @@ if [[ -e "$BIN_DIR/qr-handler" || -L "$BIN_DIR/qr-handler" ]]; then
   fi
 fi
 
-packages=(base-devel qt6-base qt6-declarative qt6-wayland qrencode zbar grim slurp imv imagemagick wl-clipboard libnotify networkmanager)
-required=(qmake6 make g++ qrencode zbarimg zbarcam grim slurp imv magick wl-copy notify-send nmcli)
+packages=(base-devel qt6-base qt6-declarative qt6-wayland qrencode zbar v4l-utils grim slurp imv imagemagick wl-clipboard libnotify networkmanager)
+required=(qmake6 make g++ qrencode zbarimg zbarcam v4l2-ctl grim slurp imv magick wl-copy notify-send nmcli)
 missing=()
 for command_name in "${required[@]}"; do
   command -v "$command_name" >/dev/null 2>&1 || missing+=("$command_name")

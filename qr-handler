@@ -401,13 +401,61 @@ action_inspect_camera() { local d; d=$(decode_camera) || exit 0; inspect_data "$
 action_inspect_screen() { local d; d=$(decode_region) || exit 0; inspect_data "$d"; }
 
 # Native window adapters use stdout for data and stderr for status.
-window_scan() {
-  local source="$1" device="${2:-/dev/video0}" region
-  if [[ $source == camera ]]; then
-    command -v zbarcam >/dev/null || { printf '%s\n' "Install zbar to scan with a camera." >&2; return 1; }
-    [[ $device == /* && -c $device ]] || { printf '%s\n' "Camera device is unavailable: $device" >&2; return 1; }
-    exec zbarcam --nodbus --quiet --raw --oneshot -Sdisable -Sqrcode.enable "$device" 2>/dev/null
+window_camera() {
+  local device="${1:-/dev/video0}" exposure="${2:-auto}" resolution="${3:-}"
+  local -a args=(--nodbus --quiet --raw --oneshot -Sdisable -Sqrcode.enable)
+  command -v zbarcam >/dev/null || { printf '%s\n' "Install zbar to scan with a camera." >&2; return 1; }
+  [[ $device == /* && -c $device ]] || { printf '%s\n' "Camera device is unavailable: $device" >&2; return 1; }
+  [[ $resolution =~ ^[0-9]{2,4}x[0-9]{2,4}$ ]] && args+=("--prescale=$resolution")
+  if [[ $exposure == auto ]]; then
+    exec zbarcam "${args[@]}" "$device" 2>/dev/null
   fi
+
+  # V4L2 exposes absolute exposure in units of 100 microseconds.
+  local target
+  case $exposure in
+    glare) target=30 ;;
+    low-light) target=200 ;;
+    *) return 1 ;;
+  esac
+  local controls saved_mode saved_time minimum maximum step preview result
+  controls=$(LC_ALL=C timeout 1 v4l2-ctl -d "$device" --list-ctrls 2>/dev/null)
+  saved_mode=$(sed -nE 's/^ *auto_exposure .* value=([0-9]+).*/\1/p' <<<"$controls")
+  read -r minimum maximum step saved_time <<<"$(sed -nE 's/^ *exposure_time_absolute .* min=([0-9]+) max=([0-9]+) step=([0-9]+).* value=([0-9]+).*/\1 \2 \3 \4/p' <<<"$controls")"
+  local unavailable="Manual exposure is unavailable. Try the camera default."
+  if [[ -z $saved_mode || -z $saved_time || $step == 0 ]]; then
+    printf '%s\n' "$unavailable" >&2
+    return 1
+  fi
+  ((target < minimum)) && target=$minimum
+  ((target > maximum)) && target=$maximum
+  target=$((minimum + (target - minimum) / step * step))
+
+  restore_exposure() {
+    # Restore the exposure while manual mode is active, then restore its previous mode.
+    local failed=false
+    timeout --foreground 1 v4l2-ctl -d "$device" --set-ctrl="exposure_time_absolute=$saved_time" >/dev/null 2>&1 || failed=true
+    timeout --foreground 1 v4l2-ctl -d "$device" --set-ctrl="auto_exposure=$saved_mode" >/dev/null 2>&1 || failed=true
+    if [[ $failed == true ]]; then
+      printf '%s\n' 'Camera exposure could not be restored.' >&2
+    fi
+  }
+  trap restore_exposure EXIT
+  trap 'exit 143' TERM HUP INT
+  if ! timeout --foreground 1 v4l2-ctl -d "$device" --set-ctrl=auto_exposure=1 >/dev/null 2>&1 ||
+     ! timeout --foreground 1 v4l2-ctl -d "$device" --set-ctrl="exposure_time_absolute=$target" >/dev/null 2>&1; then
+    printf '%s\n' "$unavailable" >&2
+    exit 1
+  fi
+  zbarcam "${args[@]}" "$device" 2>/dev/null &
+  preview=$!
+  wait "$preview"
+  result=$?
+  exit "$result"
+}
+
+window_scan() {
+  local region
   for tool in grim slurp zbarimg; do
     command -v "$tool" >/dev/null || { printf '%s\n' "Screen scanning needs $tool." >&2; return 1; }
   done
@@ -446,8 +494,8 @@ window_join() {
 # ---- menu -------------------------------------------------------------------
 
 case "${1:-menu}" in
-  _camera)        window_scan camera "${2:-}" ;;
-  _screen)        window_scan screen ;;
+  _camera)        window_camera "${2:-}" "${3:-}" "${4:-}" ;;
+  _screen)        window_scan ;;
   _share)         window_share ;;
   _join)          window_join ;;
   share)          action_share ;;
