@@ -1,104 +1,82 @@
 # QR Handler
 
-A small, keyboard-driven QR-code menu for **Wayland / Hyprland** desktops
-(built on [Omarchy](https://omarchy.org), but works on any Wayland setup with
-the listed tools). Launch it from your app launcher and:
+Scan, create, and share QR codes in a desktop app for **Omarchy Quattro**. The
+window follows your Omarchy theme and uses NetworkManager for Wi-Fi.
 
-- 📤 **Show your Wi-Fi login QR** — renders the network you're on as a QR code
-  with the SSID and password printed underneath, and copies the password to your
-  clipboard.
-- 📷 **Connect to Wi-Fi by scanning a QR with your camera** — live preview,
-  auto-connects.
-- 🖥️ **Connect to Wi-Fi by scanning a QR already on your screen** — rubber-band
-  select it.
-- 🔎 **Read any QR (camera or on-screen), no action** — decodes it, copies it,
-  and tells you what it is (Wi-Fi, URL, contact, OTP secret, …) with a suggestion.
-- ✍️ **Create a QR code** — choose Wi-Fi, website/link, plain text, email,
-  phone call, SMS, or contact card.
+![QR Handler generating a QR code for example.org in its Create workspace](assets/screenshot.png)
 
-Wi-Fi connect/share uses **NetworkManager** (`nmcli`), as used by Omarchy Quattro.
-QR creation and inspection are generic. Menus use Omarchy’s native picker, with
-Walker is needed only as a fallback on older Omarchy releases or other desktops.
-
-## Screenshot
-
-A generated Wi-Fi QR with the credentials captioned below it:
-
-```
-┌───────────────────┐
-│   ▄▄▄▄  ▄  ▄▄▄▄    │
-│   █  █ ▄▄█ █  █    │   (QR code)
-│   ▀▀▀▀ █▀█ ▀▀▀▀    │
-└───────────────────┘
-  Network:   MyWifi
-  Password:  hunter2
-```
-
-## Install
+## Install on Omarchy
 
 ```bash
-git clone https://github.com/dataforxyz/qr-handler
+git clone https://github.com/dataforxyz/qr-handler.git
 cd qr-handler
-./install.sh
+./bin/install
 ```
 
-The `main` branch targets Omarchy Quattro and NetworkManager. The previous version is preserved
-as [`archive/pre-quattro-20261115`](https://github.com/dataforxyz/qr-handler/tree/archive/pre-quattro-20261115).
-To inspect that historical version, run `git switch --detach archive/pre-quattro-20261115` after
-cloning. It is an archive, not a maintained branch.
+The installer builds an Arch package from the checkout and installs it and any
+missing dependencies with pacman. It also removes QR Handler files from a
+previous per-user install so the launcher uses the new package. To launch,
+press **Super+Space**, search for **QR Handler**, and press Enter. You can also
+run `qr-handler`.
 
-This copies `qr-handler` to `~/.local/bin/` and a launcher entry to
-`~/.local/share/applications/`. Search **"qr"** in your launcher (via
-Super+Space) to run it. Uninstall with `./uninstall.sh`.
+- **Update** from the same checkout with `git pull --ff-only && ./bin/install`.
+- **Uninstall** with `sudo pacman -R qr-handler`.
+- **Install for your user** with `./install.sh` if you already have the
+  dependencies or prefer to keep the app under `~/.local`. Run the same
+  script again to update, and `./uninstall.sh` to remove it.
 
-## Dependencies
+## Use QR Handler
 
-Arch package names:
+| Workspace | What you can do |
+| --- | --- |
+| **Scan** | Select a screen region or use the camera. Inspect and copy the decoded contents. For a Wi-Fi code, choose **Join Wi-Fi** to connect. |
+| **Create** | Make codes for links, text, Wi-Fi, email, phone, SMS, or contacts. The code appears as soon as you choose **Generate QR code**. |
+| **Share Wi-Fi** | Show a code for the connected NetworkManager profile. Show or copy its password on demand, or enter network details manually. |
+
+The camera defaults to `/dev/video0`. Enter another camera path in **Scan** if
+needed. For screen capture, use a Wayland compositor that supports `grim`
+and `slurp`, such as Hyprland.
+
+Scan results stay in the window until you scan again, switch workflows, or close
+the app. Links never open automatically. The desktop app keeps QR images and
+screen captures in memory. NetworkManager applies its usual access rules when
+the app requests a saved Wi-Fi password. Sharing supports open, WPA-Personal,
+and SAE profiles. Enterprise Wi-Fi still uses its normal setup.
+
+The window supports English and Spanish and follows the language set in
+Omarchy. Other languages fall back to English.
+
+### Keyboard shortcuts
+
+| Key | Action |
+| --- | --- |
+| `Alt+1` / `Alt+2` / `Alt+3` | Scan / Create / Share Wi-Fi |
+| `Ctrl+Enter` | Select screen area, generate a QR, or show the current network |
+| `Ctrl+Shift+C` | Copy QR contents |
+| `Esc` | Cancel camera scanning or close the shortcuts dialog |
+| `F1` or `?` | Show shortcuts |
+| `Ctrl+Q` or `Q` | Quit |
+
+Single-letter shortcuts work outside text fields.
+
+## Development
 
 ```bash
-sudo pacman -S --needed qrencode zbar grim slurp imv imagemagick wl-clipboard libnotify networkmanager
+./bin/build
+./build/qr-handler
+for script in qr-handler install.sh uninstall.sh bin/build bin/install; do
+  bash -n "$script" || break
+done
+python3 tests/test_networkmanager.py
 ```
 
-| Tool | Used for |
-|------|----------|
-| `qrencode` | generating QR codes |
-| `zbar` (`zbarimg`, `zbarcam`) | decoding from screen / camera |
-| `grim` + `slurp` | capturing an on-screen QR region |
-| `imv` | displaying generated QR codes |
-| `imagemagick` (`magick`) | captioning the QR with SSID/password |
-| `wl-clipboard` (`wl-copy`) | copying passwords / generated payloads / decoded text |
-| `libnotify` (`notify-send`) | success / failure notifications |
-| `networkmanager` (`nmcli`) | Wi-Fi connection and active-profile credential access |
-| `omarchy-menu-select` + `omarchy-menu-input` | native menus supplied by Omarchy Quattro; Walker is the fallback on older releases or other desktops |
+The native window uses Qt 6 Quick, `qrencode`, ZBar, `grim`, `slurp`, and
+NetworkManager. The existing action arguments, such as `qr-handler share` and
+`qr-handler inspect-screen`, still use the original shell workflows and their
+viewer, clipboard, and notification tools. Run `qr-handler open` for the desktop
+window.
 
-The caption font is whatever `fc-match` resolves for `JetBrainsMono:bold`,
-falling back to your system monospace.
+The [pre-Quattro archive](https://github.com/dataforxyz/qr-handler/tree/archive/pre-quattro-20261115)
+is available for older setups.
 
-## Notes
-
-- **Sharing your current Wi-Fi credential** reads the active NetworkManager
-  profile using `nmcli --show-secrets`. NetworkManager applies its normal access
-  checks; the tool does not read root-owned profile files directly. If the saved
-  password is unavailable, enter it manually. Open networks need no password.
-  WPA personal and SAE profiles are supported for sharing; enterprise profiles
-  require their normal setup. A saved 64-hex WPA key is shared as stored; some QR
-  readers may still require the original password.
-- Wi-Fi joins support hidden networks and escaped network names/passwords. Only
-  the explicit connect actions change the connection; inspecting a QR does not.
-- Generated QR images (including credentials) are removed when the image viewer
-  exits. Screen captures are removed after decoding. Shared passwords remain in
-  the clipboard until replaced or cleared.
-- Camera defaults to `/dev/video0`. Edit the script if your webcam is elsewhere.
-- Designed for installs where `~/.local/bin` is on `PATH`.
-
-## License
-
-MIT — see [LICENSE](LICENSE).
-
-## Development checks
-
-Run `bash -n qr-handler install.sh uninstall.sh` and
-`python3 tests/test_networkmanager.py`. The tests use synthetic profiles and
-mocked commands; they do not read saved Wi-Fi secrets, connect to networks,
-or open camera/display windows. Real camera scanning and Wi-Fi joining still
-need a hands-on check.
+[MIT license](LICENSE)

@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Build a package from this checkout and install it.
+set -euo pipefail
+
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+command -v makepkg >/dev/null 2>&1 || {
+  echo "makepkg is required. Install base-devel and try again." >&2
+  exit 1
+}
+
+pkgver="$(sed -n 's/^pkgver=//p' "$ROOT/pkgbuild/PKGBUILD" | head -n 1)"
+[[ -n "$pkgver" ]] || { echo "Could not read pkgver from PKGBUILD." >&2; exit 1; }
+
+workdir="$(mktemp -d "${TMPDIR:-/tmp}/qr-handler-package.XXXXXXXX")"
+trap 'rm -rf -- "$workdir"' EXIT
+source_dir="$workdir/qr-handler-$pkgver"
+package_dir="$workdir/package"
+mkdir -p "$source_dir" "$package_dir"
+tar -C "$ROOT" -cf - bin/build qr-handler.pro src qr-handler qr-handler.desktop assets/qr-handler.png LICENSE | \
+  tar -C "$source_dir" -xf -
+tar -C "$workdir" -czf "$package_dir/qr-handler-$pkgver.tar.gz" "qr-handler-$pkgver"
+install -m644 "$ROOT/pkgbuild/PKGBUILD" "$package_dir/PKGBUILD"
+
+cd "$package_dir"
+makepkg --syncdeps --install --force --noconfirm
+"$ROOT/uninstall.sh"

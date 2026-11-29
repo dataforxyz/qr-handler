@@ -1,0 +1,310 @@
+#include "backend.h"
+
+#include <QClipboard>
+#include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QImage>
+#include <QUrl>
+#include <QXmlStreamReader>
+
+namespace {
+QString wifiEscape(QString value)
+{
+    value.replace("\\", "\\\\");
+    for (const QChar character : QString(";,:"))
+        value.replace(character, QString("\\") + character);
+    return value;
+}
+
+QString cardEscape(QString value)
+{
+    return value.replace("\\", "\\\\").replace("\r\n", "\n").replace("\r", "\n")
+        .replace("\n", "\\n").replace(";", "\\;").replace(",", "\\,");
+}
+
+QString encoded(const QString &value)
+{
+    return QString::fromLatin1(QUrl::toPercentEncoding(value));
+}
+}
+
+Backend::Backend(QObject *parent) : QObject(parent)
+{
+    const QDir bin(QCoreApplication::applicationDirPath());
+    helper = bin.absoluteFilePath("../lib/qr-handler/legacy");
+    if (!QFileInfo::exists(helper))
+        helper = bin.absoluteFilePath("../qr-handler");
+}
+
+QProcess *Backend::run(const QString &program, const QStringList &arguments,
+                       const QByteArray &input, Completion complete)
+{
+    busy = true;
+    emit changed();
+
+    auto *process = new QProcess(this);
+    connect(process, &QProcess::started, this, [process, input] {
+        if (!input.isEmpty())
+            process->write(input);
+        process->closeWriteChannel();
+    });
+    connect(process, &QProcess::errorOccurred, this, [process, complete](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            complete(-1, {}, tr("Could not start %1. Check your installation.")
+                         .arg(QFileInfo(process->program()).fileName()));
+            process->deleteLater();
+        }
+    });
+    connect(process, &QProcess::finished, this, [process, complete](int code, QProcess::ExitStatus status) {
+        const QString error = QString::fromUtf8(process->readAllStandardError()).trimmed();
+        complete(status == QProcess::NormalExit ? code : -1, process->readAllStandardOutput(), error);
+        process->deleteLater();
+    });
+    process->start(program, arguments);
+    return process;
+}
+
+void Backend::finish(const QString &status)
+{
+    busy = false;
+    message = status;
+    emit changed();
+}
+
+void Backend::clear()
+{
+    if (busy)
+        return;
+    qrImage.clear();
+    payload.clear();
+    kind.clear();
+    network.clear();
+    password.clear();
+    message.clear();
+    emit changed();
+}
+
+void Backend::generate(const QString &value)
+{
+    message = tr("Creating QR code…");
+    run("qrencode", {"-o", "-", "-s", "8", "-m", "4", "-8"}, value.toUtf8(),
+        [this, value](int code, const QByteArray &output, const QString &error) {
+            if (code != 0 || QImage::fromData(output, "PNG").isNull()) {
+                finish(code == -1 && !error.isEmpty() ? error :
+                    tr("Could not create a QR code. Try a shorter value."));
+                return;
+            }
+            payload = value;
+            qrImage = "data:image/png;base64," + QString::fromLatin1(output.toBase64());
+            finish({});
+        });
+}
+
+void Backend::create(const QString &type, const QVariantMap &values)
+{
+    if (busy)
+        return;
+    clear();
+    const auto field = [&values](const QString &key) { return values.value(key).toString(); };
+    const QString first = type == "text" || type == "wifi" ? field("first") : field("first").trimmed();
+    if (first.isEmpty()) {
+        finish(tr("Fill in the first field to create a QR code."));
+        return;
+    }
+
+    QString value = first;
+    if (type == "wifi") {
+        network = first;
+        password = field("second");
+        value = "WIFI:T:" + QString(password.isEmpty() ? "nopass" : "WPA") + ";S:" + wifiEscape(network);
+        if (!password.isEmpty())
+            value += ";P:" + wifiEscape(password);
+        if (values.value("hidden").toBool())
+            value += ";H:true";
+        value += ";;";
+    } else if (type == "url") {
+        if (QUrl(first).scheme().isEmpty())
+            value.prepend("https://");
+    } else if (type == "email") {
+        QStringList query;
+        if (!field("second").isEmpty())
+            query << "subject=" + encoded(field("second"));
+        if (!field("third").isEmpty())
+            query << "body=" + encoded(field("third"));
+        value = "mailto:" + first;
+        if (!query.isEmpty())
+            value += "?" + query.join("&");
+    } else if (type == "phone") {
+        value = "tel:" + first;
+    } else if (type == "sms") {
+        value = "sms:" + first;
+        if (!field("second").isEmpty())
+            value += "?body=" + encoded(field("second"));
+    } else if (type == "contact") {
+        value = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:" + cardEscape(first) +
+            "\r\nN:" + cardEscape(first) + ";;;;";
+        const QStringList labels = {"TEL", "EMAIL", "ORG", "URL"};
+        const QStringList keys = {"second", "third", "fourth", "fifth"};
+        for (int index = 0; index < labels.size(); ++index) {
+            const QString detail = field(keys[index]);
+            if (!detail.isEmpty())
+                value += "\r\n" + labels[index] + ":" + cardEscape(detail);
+        }
+        value += "\r\nEND:VCARD";
+    }
+    generate(value);
+}
+
+void Backend::scan(bool camera, const QString &device)
+{
+    if (busy)
+        return;
+    clear();
+    message = camera ? tr("Point the camera at a QR code. Press Esc in the preview to cancel.")
+                     : tr("Select the area containing the QR code.");
+    cameraCanceled = false;
+    auto *process = run(helper, {camera ? "_camera" : "_screen", device}, {},
+        [this, camera](int code, const QByteArray &output, const QString &error) {
+            cameraProcess = nullptr;
+            QString decoded;
+            QString problem = error;
+            if (cameraCanceled) {
+                problem = tr("Camera scan canceled.");
+            } else if (code == 0 && camera) {
+                QByteArray data = output;
+                if (data.endsWith('\n'))
+                    data.chop(1);
+                if (data.isValidUtf8() && !data.contains('\0'))
+                    decoded = QString::fromUtf8(data);
+                else
+                    problem = tr("This QR code contains binary data.");
+            } else if (code == 0) {
+                QXmlStreamReader xml(output);
+                int count = 0;
+                while (!xml.atEnd()) {
+                    if (xml.readNext() == QXmlStreamReader::StartElement && xml.name() == u"data") {
+                        ++count;
+                        const bool binary = xml.attributes().hasAttribute("format");
+                        decoded = xml.readElementText();
+                        if (binary) {
+                            const QByteArray data = QByteArray::fromBase64(decoded.toLatin1());
+                            if (data.isValidUtf8() && !data.contains('\0')) {
+                                decoded = QString::fromUtf8(data);
+                            } else {
+                                decoded.clear();
+                                problem = tr("This QR code contains binary data.");
+                            }
+                        }
+                    }
+                }
+                if (count > 1) {
+                    decoded.clear();
+                    problem = tr("Select an area containing just one QR code.");
+                } else if (xml.hasError()) {
+                    decoded.clear();
+                }
+            }
+            if (!decoded.isEmpty()) {
+                payload = decoded;
+                classify();
+                finish({});
+            } else {
+                if (problem.isEmpty()) {
+                    problem = camera && code != 0
+                        ? tr("Could not start the camera preview. Check permissions or try another device.")
+                        : tr("No QR code was read.");
+                }
+                finish(problem);
+            }
+            emit captureFinished();
+        });
+    if (camera && busy) {
+        cameraProcess = process;
+        emit changed();
+    }
+}
+
+void Backend::cancelCamera()
+{
+    if (cameraProcess) {
+        cameraCanceled = true;
+        cameraProcess->kill();
+    }
+}
+
+void Backend::classify()
+{
+    const QString upper = payload.toUpper();
+    if (upper.startsWith("HTTP://") || upper.startsWith("HTTPS://"))
+        kind = tr("Web link");
+    else if (upper.startsWith("WIFI:"))
+        kind = tr("Wi-Fi network");
+    else if (upper.startsWith("MAILTO:"))
+        kind = tr("Email");
+    else if (upper.startsWith("TEL:"))
+        kind = tr("Phone number");
+    else if (upper.startsWith("SMS:") || upper.startsWith("SMSTO:"))
+        kind = tr("SMS message");
+    else if (upper.startsWith("BEGIN:VCARD"))
+        kind = tr("Contact card");
+    else if (upper.startsWith("BEGIN:VEVENT") || upper.startsWith("BEGIN:VCALENDAR"))
+        kind = tr("Calendar event");
+    else if (upper.startsWith("OTPAUTH:"))
+        kind = tr("Two-factor authentication");
+    else if (upper.startsWith("BITCOIN:") || upper.startsWith("ETHEREUM:"))
+        kind = tr("Crypto payment request");
+    else
+        kind = tr("Plain text");
+}
+
+void Backend::retranslate()
+{
+    if (!kind.isEmpty()) {
+        classify();
+        emit changed();
+    }
+}
+
+void Backend::share()
+{
+    if (busy)
+        return;
+    clear();
+    message = tr("Reading the active Wi-Fi profile…");
+    run(helper, {"_share"}, {}, [this](int code, const QByteArray &output, const QString &error) {
+        const auto fields = output.split('\0');
+        if (fields.size() == 4 && !fields[2].isEmpty() && code == 0) {
+            network = QString::fromUtf8(fields[0]);
+            password = QString::fromUtf8(fields[1]);
+            generate(QString::fromUtf8(fields[2]));
+        } else if (fields.size() == 3 && code == 0 && !fields[0].isEmpty()) {
+            finish({});
+            emit manualRequested(QString::fromUtf8(fields[0]), fields[1] == "yes");
+        } else {
+            finish(error.isEmpty() ? tr("Could not read the active Wi-Fi profile.") : error);
+        }
+    });
+}
+
+void Backend::join()
+{
+    if (busy || !payload.startsWith("WIFI:", Qt::CaseInsensitive))
+        return;
+    message = tr("Connecting through NetworkManager…");
+    run(helper, {"_join"}, payload.toUtf8(), [this](int code, const QByteArray &, const QString &error) {
+        finish(error.isEmpty() ? (code == 0 ? tr("Connected to Wi-Fi.") :
+                                              tr("Could not connect to Wi-Fi.")) : error);
+    });
+}
+
+void Backend::copy(bool secret)
+{
+    const QString value = secret ? password : payload;
+    if (!value.isEmpty()) {
+        QGuiApplication::clipboard()->setText(value);
+        message = secret ? tr("Password copied.") : tr("QR contents copied.");
+        emit changed();
+    }
+}

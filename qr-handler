@@ -58,6 +58,20 @@ qr_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/;/\\;/g; s/,/\\,/g; s/:/\\:
 # Reverse: drop the escaping backslashes
 qr_unescape() { sed 's/\\\(.\)/\1/g'; }
 
+# Match fields at real separators, skipping backslash-escaped characters.
+qr_field() {
+  local data="${1:5}" key="$2" field
+  local pattern='^((\\.|[^;\])*)(;|$)'
+  while [[ -n $data && $data =~ $pattern ]]; do
+    field="${BASH_REMATCH[1]}"
+    if [[ $field == "$key:"* ]]; then
+      printf '%s' "${field:2}" | qr_unescape
+      return
+    fi
+    data="${data:${#BASH_REMATCH[0]}}"
+  done
+}
+
 # Percent-encode text for URI query strings (mailto:, sms:, etc.).
 urlencode() {
   local LC_ALL=C s="$1" out="" i c hex
@@ -158,18 +172,21 @@ decode_camera() {
 # ---- actions ----------------------------------------------------------------
 
 action_share() {
-  local dev ssid uuid security pass
+  local dev ssid uuid security pass hidden suffix=';'
   dev=$(wifi_device)
   [[ -z $dev ]] && { note "No Wi-Fi device found"; return 1; }
-  ssid=$(current_ssid "$dev")
-  [[ -z $ssid ]] && { note "Not connected to any Wi-Fi"; return 1; }
   uuid=$(active_wifi_uuid "$dev")
+  [[ -n $uuid && $uuid != -- ]] || { note "Not connected to any Wi-Fi"; return 1; }
+  ssid=$(nmcli --escape no --get-values 802-11-wireless.ssid connection show uuid "$uuid" 2>/dev/null)
+  [[ -z $ssid ]] && { note "Not connected to any Wi-Fi"; return 1; }
   if ! security=$(nmcli --escape no --get-values 802-11-wireless-security.key-mgmt connection show uuid "$uuid" 2>/dev/null); then
     note "Could not read Wi-Fi security settings" "Open the network settings and try again."
     return 1
   fi
+  hidden=$(nmcli --escape no --get-values 802-11-wireless.hidden connection show uuid "$uuid" 2>/dev/null)
+  [[ $hidden == yes ]] && suffix='H:true;'
   if [[ -z $security || $security == -- ]]; then
-    show_qr "$ssid" "" "WIFI:T:nopass;S:$(qr_escape "$ssid");;"
+    show_qr "$ssid" "" "WIFI:T:nopass;S:$(qr_escape "$ssid");$suffix"
     return
   fi
   case "$security" in
@@ -177,11 +194,11 @@ action_share() {
       # NetworkManager handles access checks. Never read root profile files.
       pass=$(nmcli --show-secrets --escape no --get-values 802-11-wireless-security.psk connection show uuid "$uuid" 2>/dev/null)
       if [[ -n $pass && $pass != -- ]]; then
-        show_qr "$ssid" "$pass" "WIFI:T:WPA;S:$(qr_escape "$ssid");P:$(qr_escape "$pass");;"
+        show_qr "$ssid" "$pass" "WIFI:T:WPA;S:$(qr_escape "$ssid");P:$(qr_escape "$pass");$suffix"
         return
       fi
       note "Password unavailable for “$ssid”" "Enter it manually to create a sharing QR."
-      action_manual "$ssid"
+      action_manual "$ssid" "$hidden"
       ;;
     *) note "Cannot share this network as a password QR" "This Wi-Fi security type needs its own setup."; return 1 ;;
   esac
@@ -301,7 +318,7 @@ action_create() {
 
 # Take a decoded QR payload and join the Wi-Fi network it describes (NetworkManager).
 connect_from_qr() { # data
-  local data="$1" norm ssid pass enc dev attempt hidden max_attempts=3
+  local data="$1" ssid pass enc dev attempt hidden max_attempts=3
   [[ -z $data ]] && return 1
 
   # Not a Wi-Fi QR? Just surface the decoded text.
@@ -311,12 +328,11 @@ connect_from_qr() { # data
     return 0
   fi
 
-  norm=";${data:5}"
-  ssid=$(grep -oP '(?<=;S:)(?:\\.|[^;])*' <<<"$norm" | head -1 | qr_unescape)
-  pass=$(grep -oP '(?<=;P:)(?:\\.|[^;])*' <<<"$norm" | head -1 | qr_unescape)
-  enc=$(grep -oP  '(?<=;T:)(?:\\.|[^;])*' <<<"$norm" | head -1)
+  ssid=$(qr_field "$data" S)
+  pass=$(qr_field "$data" P)
+  enc=$(qr_field "$data" T)
   [[ -z $ssid ]] && { note "Couldn't parse Wi-Fi QR" "No network name was found."; return 1; }
-  hidden=$(grep -oP '(?<=;H:)(?:\\.|[^;])*' <<<"$norm" | head -1)
+  hidden=$(qr_field "$data" H)
   if [[ -n $enc && ${enc^^} != WPA && ${enc^^} != WEP && ${enc^^} != SAE && ${enc,,} != nopass ]]; then
     note "Unsupported Wi-Fi QR security" "Use the network settings for this Wi-Fi type."; return 1
   fi
@@ -360,7 +376,7 @@ inspect_data() { # data
 
   case "${data^^}" in
     WIFI:*)
-      local ssid; ssid=$(grep -oP '(?<=;S:)(?:\\.|[^;])*' <<<";${data:5}" | head -1 | qr_unescape)
+      local ssid; ssid=$(qr_field "$data" S)
       kind="Wi-Fi network"
       suggest="To join “$ssid”, use one of the “Connect to Wi-Fi” scan options." ;;
     HTTP://*|HTTPS://*)
@@ -384,16 +400,59 @@ inspect_data() { # data
 action_inspect_camera() { local d; d=$(decode_camera) || exit 0; inspect_data "$d"; }
 action_inspect_screen() { local d; d=$(decode_region) || exit 0; inspect_data "$d"; }
 
+# Native window adapters use stdout for data and stderr for status.
+window_scan() {
+  local source="$1" device="${2:-/dev/video0}" region
+  if [[ $source == camera ]]; then
+    command -v zbarcam >/dev/null || { printf '%s\n' "Install zbar to scan with a camera." >&2; return 1; }
+    [[ $device == /* && -c $device ]] || { printf '%s\n' "Camera device is unavailable: $device" >&2; return 1; }
+    exec zbarcam --nodbus --quiet --raw --oneshot -Sdisable -Sqrcode.enable "$device" 2>/dev/null
+  fi
+  for tool in grim slurp zbarimg; do
+    command -v "$tool" >/dev/null || { printf '%s\n' "Screen scanning needs $tool." >&2; return 1; }
+  done
+  region=$(slurp 2>/dev/null) || { printf '%s\n' "Screen selection canceled." >&2; return 1; }
+  grim -g "$region" - 2>/dev/null |
+    zbarimg --nodbus --quiet --xml -Sdisable -Sqrcode.enable - 2>/dev/null
+  local statuses=("${PIPESTATUS[@]}")
+  if ((statuses[0] != 0)); then
+    printf '%s\n' "Could not capture the selected screen area." >&2
+    return 1
+  fi
+  return "${statuses[1]}"
+}
+
+window_share() {
+  command -v nmcli >/dev/null || { printf '%s\n' "Install NetworkManager to share Wi-Fi." >&2; return 1; }
+  note() { printf '%s\n' "$@" >&2; }
+  show_qr() { printf '%s\0' "$@"; }
+  action_manual() { printf '%s\0' "$@"; }
+  action_share
+}
+
+window_join() {
+  local data
+  IFS= read -r -d '' data || true
+  [[ ${data^^} == WIFI:* ]] || return 1
+  note() {
+    if [[ $1 == Connecting* ]]; then return; fi
+    printf '%s\n' "$@" >&2
+  }
+  notify-send() {
+    shift 4
+    printf '%s\n' "$@" >&2
+  }
+  command -v nmcli >/dev/null || { printf '%s\n' "Install NetworkManager to join Wi-Fi." >&2; return 1; }
+  connect_from_qr "$data"
+}
+
 # ---- menu -------------------------------------------------------------------
 
-SHARE="📤  Show my Wi-Fi login QR"
-SCAN_CAM="📷  Connect to Wi-Fi — scan with camera (live preview)"
-SCAN_SCR="🖥️  Connect to Wi-Fi — scan an on-screen QR"
-INSP_CAM="🔎  Read a QR with camera (inspect, no action)"
-INSP_SCR="🔍  Read an on-screen QR (inspect, no action)"
-CREATE="✍️  Create a QR code"
-
 case "${1:-menu}" in
+  _camera)        window_scan camera "${2:-}" ;;
+  _screen)        window_scan screen ;;
+  _share)         window_share ;;
+  _join)          window_join ;;
   share)          action_share ;;
   scan-camera)    action_scan_camera ;;
   scan-screen)    action_scan_screen ;;
@@ -407,15 +466,19 @@ case "${1:-menu}" in
   create-phone)   create_phone_qr ;;
   create-sms)     create_sms_qr ;;
   create-contact) create_contact_qr ;;
-  menu|*)
-    choice=$(pick "QR Handler" "$SHARE" "$SCAN_CAM" "$SCAN_SCR" "$INSP_CAM" "$INSP_SCR" "$CREATE")
-    case "$choice" in
-      "$SHARE")    action_share ;;
-      "$SCAN_CAM") action_scan_camera ;;
-      "$SCAN_SCR") action_scan_screen ;;
-      "$INSP_CAM") action_inspect_camera ;;
-      "$INSP_SCR") action_inspect_screen ;;
-      "$CREATE")   action_create ;;
-    esac
+  menu|open)
+    root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+    if [[ -x "$root/build/qr-handler" ]]; then
+      exec "$root/build/qr-handler"
+    fi
+    printf '%s\n' 'Build QR Handler with ./bin/build or launch the installed app.' >&2
+    exit 1
+    ;;
+  -h|--help)
+    printf '%s\n' 'Usage: qr-handler [open|share|scan-camera|scan-screen|inspect-camera|inspect-screen|manual|create|create-url|create-text|create-email|create-phone|create-sms|create-contact]'
+    ;;
+  *)
+    printf 'Unknown QR Handler command: %s\n' "$1" >&2
+    exit 2
     ;;
 esac

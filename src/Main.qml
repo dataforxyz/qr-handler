@@ -1,0 +1,651 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Material
+import QtQuick.Layouts
+
+ApplicationWindow {
+    id: window
+    visible: true
+    width: 1000
+    height: 700
+    minimumWidth: 760
+    minimumHeight: 575
+    title: qsTr("QR Handler")
+    color: theme.background
+    Material.theme: (theme.background.r + theme.background.g + theme.background.b) / 3 < 0.55
+                    ? Material.Dark : Material.Light
+    Material.accent: theme.accent
+    Material.foreground: theme.foreground
+    Material.roundedScale: theme.radius
+
+    property int page: 0
+    property int selectedType: 0
+    property bool revealPassword: false
+    property bool savedPasswordRequired: false
+    property bool capturingScreen: false
+    readonly property color muted: blend(theme.foreground, 0.67)
+    readonly property color panel: blend(theme.foreground, 0.05)
+    readonly property color line: blend(theme.foreground, 0.18)
+    readonly property color accentWash: blend(theme.accent, 0.14)
+    readonly property bool hasQr: backend.qrImage.length > 0
+    readonly property bool hasRead: backend.kind.length > 0
+    readonly property bool editing: activeFocusItem instanceof TextInput || activeFocusItem instanceof TextEdit
+    readonly property var tabs: [qsTr("Scan"), qsTr("Create"), qsTr("Share Wi-Fi")]
+    readonly property var types: [
+        { key: "url", name: qsTr("Link"), first: qsTr("Website URL") },
+        { key: "text", name: qsTr("Text"), first: qsTr("Text") },
+        { key: "wifi", name: qsTr("Wi-Fi"), first: qsTr("Network name (SSID)"),
+          second: qsTr("Password (blank for an open network)") },
+        { key: "email", name: qsTr("Email"), first: qsTr("Email address"),
+          second: qsTr("Subject (optional)"), third: qsTr("Message (optional)") },
+        { key: "phone", name: qsTr("Phone"), first: qsTr("Phone number") },
+        { key: "sms", name: qsTr("SMS"), first: qsTr("Phone number"),
+          second: qsTr("Message (optional)") },
+        { key: "contact", name: qsTr("Contact"), first: qsTr("Full name"),
+          second: qsTr("Phone (optional)"), third: qsTr("Email (optional)"),
+          fourth: qsTr("Organization (optional)"), fifth: qsTr("Website (optional)") }
+    ]
+    readonly property var form: types[selectedType]
+
+    function blend(tint, amount) {
+        const base = theme.background
+        return Qt.rgba(base.r * (1 - amount) + tint.r * amount,
+                       base.g * (1 - amount) + tint.g * amount,
+                       base.b * (1 - amount) + tint.b * amount, 1)
+    }
+
+    function selectPage(index) {
+        if (backend.busy || page === index)
+            return
+        backend.clear()
+        revealPassword = false
+        page = index
+        if (index === 1)
+            selectType(selectedType)
+    }
+
+    function selectType(index) {
+        if (selectedType !== index) {
+            selectedType = index
+            first.clear()
+            textBody.clear()
+            second.clear()
+            third.clear()
+            fourth.clear()
+            fifth.clear()
+            hiddenNetwork.checked = false
+        }
+        backend.clear()
+        revealPassword = false
+        savedPasswordRequired = false
+        if (form.key === "text")
+            textBody.forceActiveFocus()
+        else
+            first.forceActiveFocus()
+    }
+
+    function startRegion() {
+        if (backend.busy || capturingScreen)
+            return
+        capturingScreen = true
+        window.hide()
+        captureDelay.start()
+    }
+
+    function generate() {
+        if (savedPasswordRequired && second.text.length === 0)
+            return
+        revealPassword = false
+        backend.create(form.key, {
+            first: form.key === "text" ? textBody.text : first.text,
+            second: second.text, third: third.text, fourth: fourth.text,
+            fifth: fifth.text, hidden: hiddenNetwork.checked
+        })
+    }
+
+    onClosing: close => {
+        if (backend.busy)
+            close.accepted = false
+    }
+
+    Timer {
+        id: captureDelay
+        interval: 220
+        onTriggered: backend.scan(false, "")
+    }
+
+    Connections {
+        target: backend
+        function onCaptureFinished() {
+            if (window.capturingScreen) {
+                window.capturingScreen = false
+                window.show()
+                window.requestActivate()
+            }
+        }
+        function onManualRequested(ssid, hidden) {
+            window.selectPage(1)
+            window.selectType(2)
+            window.savedPasswordRequired = true
+            first.text = ssid
+            second.clear()
+            hiddenNetwork.checked = hidden
+            second.forceActiveFocus()
+        }
+    }
+
+    Shortcut { sequence: "Alt+1"; onActivated: window.selectPage(0) }
+    Shortcut { sequence: "Alt+2"; onActivated: window.selectPage(1) }
+    Shortcut { sequence: "Alt+3"; onActivated: window.selectPage(2) }
+    Shortcut {
+        sequence: "Ctrl+Return"
+        enabled: !backend.busy && !window.capturingScreen && !help.visible
+        onActivated: {
+            if (window.page === 0)
+                window.startRegion()
+            else if (window.page === 1)
+                window.generate()
+            else
+                backend.share()
+        }
+    }
+    Shortcut {
+        sequence: "Ctrl+Shift+C"
+        enabled: !backend.busy && !help.visible && backend.payload.length > 0
+        onActivated: backend.copy(false)
+    }
+    Shortcut { sequence: "Ctrl+Q"; enabled: !backend.busy; onActivated: window.close() }
+    Shortcut { sequence: "Escape"; enabled: backend.cameraRunning && !help.visible; onActivated: backend.cancelCamera() }
+    Shortcut { sequence: "F1"; onActivated: help.open() }
+    Shortcut {
+        sequence: "?"
+        enabled: !window.editing && !help.visible
+        onActivated: help.open()
+    }
+    Shortcut {
+        sequence: "Q"
+        enabled: !backend.busy && !window.editing && !help.visible
+        onActivated: window.close()
+    }
+
+    component Caption: Label {
+        color: window.muted
+        font.pixelSize: 14
+        wrapMode: Text.WordWrap
+    }
+
+    component Heading: Label {
+        color: theme.foreground
+        font.pixelSize: 27
+        font.weight: Font.DemiBold
+        wrapMode: Text.WordWrap
+    }
+
+    component Action: Button {
+        id: control
+        property bool primary: false
+        implicitHeight: 42
+        topInset: 0
+        bottomInset: 0
+        leftPadding: 16
+        rightPadding: 16
+        font.pixelSize: 14
+        font.weight: Font.DemiBold
+        contentItem: Text {
+            text: control.text
+            color: !control.enabled ? window.muted : control.primary ? theme.background : theme.foreground
+            font: control.font
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+        }
+        background: Rectangle {
+            radius: theme.radius
+            color: !control.enabled ? window.panel :
+                   control.primary ? (control.down ? Qt.darker(theme.accent, 1.15) : theme.accent) :
+                   control.hovered || control.down ? window.accentWash : "transparent"
+            border.color: control.activeFocus ? theme.accent : control.primary ? "transparent" : window.line
+            border.width: control.activeFocus ? 2 : 1
+        }
+    }
+
+    component Field: TextField {
+        Layout.fillWidth: true
+        enabled: !backend.busy
+        implicitHeight: 44
+        font.pixelSize: 14
+        selectByMouse: true
+        color: theme.foreground
+        placeholderTextColor: activeFocus ? theme.accent : window.muted
+    }
+
+    Dialog {
+        id: help
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: 410
+        title: qsTr("Keyboard shortcuts")
+        modal: true
+        standardButtons: Dialog.Close
+        background: Rectangle {
+            color: window.panel
+            border.color: window.line
+            radius: theme.radius
+        }
+        Overlay.modal: Rectangle { color: "#99000000" }
+        contentItem: ColumnLayout {
+            spacing: 9
+            Repeater {
+                model: [
+                    [qsTr("Scan"), "Alt+1"], [qsTr("Create"), "Alt+2"], [qsTr("Share Wi-Fi"), "Alt+3"],
+                    [qsTr("Run the main action"), "Ctrl+Enter"],
+                    [qsTr("Copy QR contents"), "Ctrl+Shift+C"],
+                    [qsTr("Show shortcuts"), "F1 / ?"], [qsTr("Quit"), "Ctrl+Q / Q"]
+                ]
+                delegate: RowLayout {
+                    required property var modelData
+                    Caption { text: modelData[0]; Layout.fillWidth: true }
+                    Label { text: modelData[1]; font.family: "monospace"; color: theme.accent }
+                }
+            }
+        }
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: 30
+        spacing: 20
+        LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
+        LayoutMirroring.childrenInherit: true
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 13
+
+            Rectangle {
+                width: 35
+                height: 35
+                color: theme.accent
+                radius: theme.radius
+                Canvas {
+                    id: mark
+                    anchors.fill: parent
+                    onPaint: {
+                        const ctx = getContext("2d")
+                        ctx.clearRect(0, 0, width, height)
+                        ctx.fillStyle = theme.background
+                        const squares = [[8, 8], [20, 8], [8, 20]]
+                        for (const square of squares) {
+                            ctx.fillRect(square[0], square[1], 7, 7)
+                            ctx.clearRect(square[0] + 2, square[1] + 2, 3, 3)
+                        }
+                        ctx.fillRect(20, 20, 3, 3)
+                        ctx.fillRect(24, 24, 3, 3)
+                    }
+                    Connections { target: theme; function onChanged() { mark.requestPaint() } }
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("QR Handler")
+                font.pixelSize: 20
+                font.weight: Font.DemiBold
+                color: theme.foreground
+            }
+            Action { text: qsTr("Shortcuts"); onClicked: help.open() }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+            Repeater {
+                model: window.tabs
+                delegate: Action {
+                    required property int index
+                    required property string modelData
+                    text: modelData
+                    primary: window.page === index
+                    enabled: !backend.busy
+                    onClicked: window.selectPage(index)
+                }
+            }
+            Item { Layout.fillWidth: true }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: 16
+
+            Rectangle {
+                Layout.fillHeight: true
+                Layout.fillWidth: true
+                Layout.preferredWidth: 465
+                Layout.minimumWidth: 325
+                color: window.panel
+                border.color: window.line
+                radius: theme.radius
+
+                ScrollView {
+                    id: editor
+                    anchors.fill: parent
+                    anchors.margins: 23
+                    contentWidth: availableWidth
+                    clip: true
+                    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+
+                    ColumnLayout {
+                        width: editor.availableWidth
+                        spacing: 12
+
+                        Heading {
+                            Layout.fillWidth: true
+                            text: window.page === 0 ? qsTr("Scan a QR code") :
+                                  window.page === 1 ? qsTr("Create a QR code") :
+                                                      qsTr("Share your Wi-Fi")
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            Layout.bottomMargin: 8
+                            text: window.page === 0 ? qsTr("Read a code on your screen or use your camera.") :
+                                  window.page === 1 ? qsTr("Choose what the code should contain.") :
+                                  qsTr("Create a code guests can scan to join your current network.")
+                        }
+
+                        ColumnLayout {
+                            visible: window.page === 0
+                            Layout.fillWidth: true
+                            spacing: 12
+                            Action {
+                                Layout.fillWidth: true
+                                text: qsTr("Select screen area")
+                                primary: true
+                                enabled: !backend.busy
+                                onClicked: window.startRegion()
+                            }
+                            Action {
+                                Layout.fillWidth: true
+                                text: backend.cameraRunning ? qsTr("Cancel camera scan") : qsTr("Scan with camera")
+                                enabled: !backend.busy || backend.cameraRunning
+                                onClicked: {
+                                    if (backend.cameraRunning)
+                                        backend.cancelCamera()
+                                    else
+                                        backend.scan(true, cameraDevice.text.trim())
+                                }
+                            }
+                            Field {
+                                id: cameraDevice
+                                placeholderText: qsTr("Camera device (defaults to /dev/video0)")
+                                Accessible.name: qsTr("Camera device")
+                            }
+                        }
+
+                        ColumnLayout {
+                            visible: window.page === 1
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            Flow {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: implicitHeight
+                                spacing: 6
+                                Repeater {
+                                    model: window.types
+                                    delegate: Action {
+                                        required property int index
+                                        required property var modelData
+                                        text: modelData.name
+                                        primary: window.selectedType === index
+                                        enabled: !backend.busy
+                                        implicitHeight: 35
+                                        leftPadding: 11
+                                        rightPadding: 11
+                                        onClicked: window.selectType(index)
+                                    }
+                                }
+                            }
+
+                            Field {
+                                id: first
+                                visible: window.form.key !== "text"
+                                placeholderText: window.form.first
+                                Accessible.name: placeholderText
+                                onAccepted: window.generate()
+                            }
+                            Caption {
+                                visible: window.form.key === "text"
+                                text: qsTr("Text")
+                            }
+                            ScrollView {
+                                visible: window.form.key === "text"
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 110
+                                contentWidth: availableWidth
+                                clip: true
+                                background: Rectangle {
+                                    color: window.color
+                                    border.color: textBody.activeFocus ? theme.accent : window.line
+                                    radius: theme.radius
+                                }
+                                TextArea {
+                                    id: textBody
+                                    enabled: !backend.busy
+                                    color: theme.foreground
+                                    font.pixelSize: 14
+                                    selectByMouse: true
+                                    padding: 12
+                                    wrapMode: TextEdit.Wrap
+                                    Accessible.name: qsTr("Text")
+                                    background: null
+                                }
+                            }
+                            Field {
+                                id: second
+                                visible: !!window.form.second
+                                placeholderText: window.savedPasswordRequired ? qsTr("Password") : window.form.second || ""
+                                Accessible.name: placeholderText
+                                echoMode: window.form.key === "wifi" ? TextInput.Password : TextInput.Normal
+                                inputMethodHints: window.form.key === "wifi" ? Qt.ImhSensitiveData : Qt.ImhNone
+                            }
+                            Caption {
+                                visible: window.savedPasswordRequired
+                                Layout.fillWidth: true
+                                text: qsTr("The saved password is unavailable. Enter it to share this network.")
+                            }
+                            Field { id: third; visible: !!window.form.third; placeholderText: window.form.third || ""; Accessible.name: placeholderText }
+                            Field { id: fourth; visible: !!window.form.fourth; placeholderText: window.form.fourth || ""; Accessible.name: placeholderText }
+                            Field { id: fifth; visible: !!window.form.fifth; placeholderText: window.form.fifth || ""; Accessible.name: placeholderText }
+                            CheckBox {
+                                id: hiddenNetwork
+                                visible: window.form.key === "wifi"
+                                enabled: !backend.busy
+                                text: qsTr("Hidden network")
+                            }
+                            Action {
+                                Layout.fillWidth: true
+                                primary: true
+                                text: qsTr("Generate QR code")
+                                enabled: !backend.busy && (!window.savedPasswordRequired || second.text.length > 0)
+                                onClicked: window.generate()
+                            }
+                        }
+
+                        ColumnLayout {
+                            visible: window.page === 2
+                            Layout.fillWidth: true
+                            spacing: 12
+
+                            Action {
+                                Layout.fillWidth: true
+                                primary: true
+                                text: qsTr("Show current network")
+                                enabled: !backend.busy
+                                onClicked: backend.share()
+                            }
+                            Action {
+                                Layout.fillWidth: true
+                                text: qsTr("Enter network details")
+                                enabled: !backend.busy
+                                onClicked: {
+                                    window.selectPage(1)
+                                    window.selectType(2)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                Layout.fillHeight: true
+                Layout.fillWidth: true
+                Layout.preferredWidth: 420
+                Layout.minimumWidth: 320
+                color: window.panel
+                border.color: window.line
+                radius: theme.radius
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 24
+                    spacing: 12
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: window.page === 0 ? qsTr("Scan result") : qsTr("QR preview")
+                        font.pixelSize: 17
+                        font.weight: Font.DemiBold
+                        color: theme.foreground
+                    }
+
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        visible: !window.hasQr && !window.hasRead
+                        Caption {
+                            anchors.centerIn: parent
+                            width: parent.width - 20
+                            horizontalAlignment: Text.AlignHCenter
+                            text: window.page === 0 ? qsTr("Scanned contents will appear here.") :
+                                  qsTr("Your QR code will appear here.")
+                        }
+                    }
+
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        visible: window.hasQr
+                        Image {
+                            anchors.centerIn: parent
+                            width: Math.min(parent.width, parent.height, 320)
+                            height: width
+                            source: backend.qrImage
+                            smooth: false
+                            cache: false
+                            Accessible.name: qsTr("Generated QR code")
+                        }
+                    }
+
+                    Label {
+                        visible: window.hasRead || (window.hasQr && backend.network.length > 0)
+                        Layout.fillWidth: true
+                        text: window.hasRead ? backend.kind : backend.network
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        font.pixelSize: 15
+                        font.weight: Font.DemiBold
+                        color: theme.accent
+                    }
+
+                    ScrollView {
+                        visible: window.hasRead || (window.hasQr && backend.network.length === 0)
+                        Layout.fillWidth: true
+                        Layout.fillHeight: window.hasRead
+                        Layout.preferredHeight: window.hasRead ? 160 : 56
+                        contentWidth: availableWidth
+                        clip: true
+                        topPadding: 10
+                        background: Rectangle {
+                            radius: theme.radius
+                            color: window.color
+                            border.color: window.line
+                        }
+                        TextArea {
+                            readOnly: true
+                            text: visible ? backend.payload : ""
+                            textFormat: TextEdit.PlainText
+                            color: theme.foreground
+                            font.pixelSize: 14
+                            wrapMode: TextEdit.Wrap
+                            selectByMouse: true
+                            leftPadding: 12
+                            rightPadding: 12
+                            topPadding: 0
+                            background: null
+                        }
+                    }
+
+                    Caption {
+                        Layout.fillWidth: true
+                        visible: window.hasQr && backend.network.length > 0
+                        text: backend.password.length === 0 ? qsTr("Open network") :
+                              window.revealPassword ? backend.password : qsTr("Password hidden")
+                        textFormat: Text.PlainText
+                        maximumLineCount: 2
+                        elide: Text.ElideRight
+                    }
+
+                    Flow {
+                        visible: window.hasQr || window.hasRead
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: implicitHeight
+                        spacing: 7
+
+                        Action {
+                            visible: window.hasRead || backend.network.length === 0
+                            text: qsTr("Copy contents")
+                            enabled: !backend.busy
+                            onClicked: backend.copy(false)
+                        }
+                        Action {
+                            visible: window.hasRead && backend.payload.toUpperCase().startsWith("WIFI:")
+                            primary: true
+                            enabled: !backend.busy
+                            text: qsTr("Join Wi-Fi")
+                            onClicked: backend.join()
+                        }
+                        Action {
+                            visible: window.hasQr && backend.password.length > 0
+                            text: window.revealPassword ? qsTr("Hide password") : qsTr("Show password")
+                            onClicked: window.revealPassword = !window.revealPassword
+                        }
+                        Action {
+                            visible: window.hasQr && backend.password.length > 0
+                            text: qsTr("Copy password")
+                            onClicked: backend.copy(true)
+                        }
+                    }
+                }
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.minimumHeight: 22
+            spacing: 9
+
+            BusyIndicator {
+                visible: backend.busy
+                running: visible
+                Layout.preferredWidth: 22
+                Layout.preferredHeight: 22
+            }
+            Caption {
+                Layout.fillWidth: true
+                text: backend.message
+                textFormat: Text.PlainText
+                Accessible.name: text
+            }
+        }
+    }
+}

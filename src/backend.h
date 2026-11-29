@@ -1,0 +1,48 @@
+#pragma once
+
+#include <QObject>
+#include <QProcess>
+#include <QVariantMap>
+#include <functional>
+
+class Backend : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(bool busy MEMBER busy NOTIFY changed)
+    Q_PROPERTY(bool cameraRunning READ cameraRunning NOTIFY changed)
+    Q_PROPERTY(QString message MEMBER message NOTIFY changed)
+    Q_PROPERTY(QString qrImage MEMBER qrImage NOTIFY changed)
+    Q_PROPERTY(QString payload MEMBER payload NOTIFY changed)
+    Q_PROPERTY(QString kind MEMBER kind NOTIFY changed)
+    Q_PROPERTY(QString network MEMBER network NOTIFY changed)
+    Q_PROPERTY(QString password MEMBER password NOTIFY changed)
+
+public:
+    explicit Backend(QObject *parent = nullptr);
+    void retranslate();
+    Q_INVOKABLE void create(const QString &type, const QVariantMap &values);
+    Q_INVOKABLE void scan(bool camera, const QString &device);
+    Q_INVOKABLE void cancelCamera();
+    Q_INVOKABLE void share();
+    Q_INVOKABLE void join();
+    Q_INVOKABLE void copy(bool secret = false);
+    Q_INVOKABLE void clear();
+
+signals:
+    void changed();
+    void manualRequested(const QString &ssid, bool hidden);
+    void captureFinished();
+
+private:
+    using Completion = std::function<void(int, const QByteArray &, const QString &)>;
+    QProcess *run(const QString &program, const QStringList &arguments,
+                  const QByteArray &input, Completion complete);
+    void generate(const QString &text);
+    void finish(const QString &status);
+    void classify();
+    bool cameraRunning() const { return cameraProcess != nullptr; }
+    QString helper;
+    QProcess *cameraProcess = nullptr;
+    bool cameraCanceled = false;
+    bool busy = false;
+    QString message, qrImage, payload, kind, network, password;
+};

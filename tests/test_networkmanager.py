@@ -23,6 +23,7 @@ if name=='nmcli':
   field=args[args.index('--get-values')+1]
   if field=='GENERAL.CON-UUID': print('test-profile-uuid')
   elif field=='802-11-wireless.ssid': print(os.environ.get('NM_SSID','Coffee; Room:5G'))
+  elif field=='802-11-wireless.hidden': print(os.environ.get('NM_HIDDEN','no'))
   elif field=='802-11-wireless-security.key-mgmt':
    if os.environ.get('FAIL_SECURITY'): sys.exit(10)
    print(os.environ.get('NM_SECURITY','wpa-psk'))
@@ -68,6 +69,13 @@ with tempfile.TemporaryDirectory(prefix='desktop-sweep-') as directory:
     shell(capture + 'action_share')
     expected = 'WIFI:T:WPA;S:Coffee\\; Room\\:5G;P:synthetic\\;secret\\:1;;'
     assert output.read_text().splitlines()[-1] == expected
+    shell('window_share > "$AUDIT_OUTPUT"', NM_HIDDEN='yes')
+    assert output.read_bytes().split(b'\0') == [
+        b'Coffee; Room:5G', b'synthetic;secret:1',
+        (expected[:-1] + 'H:true;').encode(), b'',
+    ]
+    shell('window_share > "$AUDIT_OUTPUT"', FAIL_SECRETS='1', NM_HIDDEN='yes')
+    assert output.read_bytes().split(b'\0') == [b'Coffee; Room:5G', b'yes', b'']
     shell(capture + 'action_share', NM_SECURITY='')
     assert output.read_text().splitlines()[-1] == 'WIFI:T:nopass;S:Coffee\\; Room\\:5G;;'
     shell(capture + 'action_share', FAIL_SECRETS='1')
@@ -83,6 +91,10 @@ with tempfile.TemporaryDirectory(prefix='desktop-sweep-') as directory:
                          'password', 'synthetic;secret:1']], connects
     calls = shell("connect_from_qr 'WIFI:T:nopass;S:Coffee\\; Room\\:5G;;'")
     assert not any('password' in c for c in calls if c[0] == 'nmcli')
+    calls = shell("printf '%s' 'WIFI:T:WPA;S:Coffee\\;P:decoy;P:real;H:true;;' | window_join",
+                  NM_SSID='Coffee;P:decoy')
+    connects = [c for c in calls if c[0] == 'nmcli' and 'connect' in c]
+    assert len(connects) == 1 and connects[0][-2:] == ['password', 'real'], connects
     ok('QR joining preserves escaped SSID/password, lowercase prefix, hidden flag and open-network behavior (NM mocked)')
 
     images = root / 'images'
