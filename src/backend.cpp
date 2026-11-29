@@ -8,12 +8,13 @@
 #include <QImage>
 #include <QUrl>
 #include <QXmlStreamReader>
+#include <signal.h>
 
 namespace {
 QString wifiEscape(QString value)
 {
     value.replace("\\", "\\\\");
-    for (const QChar character : QString(";,:"))
+    for (const QChar character : QString(";,:\""))
         value.replace(character, QString("\\") + character);
     return value;
 }
@@ -24,9 +25,42 @@ QString cardEscape(QString value)
         .replace("\n", "\\n").replace(";", "\\;").replace(",", "\\,");
 }
 
+QString helperStatus(const QString &message)
+{
+    const QString summary = message.section('\n', 0, 0);
+    const QString cameraPrefix = "Camera device is unavailable: ";
+    const QString screenPrefix = "Screen scanning needs ";
+    if (summary.startsWith(cameraPrefix))
+        return QCoreApplication::translate("Backend", "Camera device is unavailable: %1")
+            .arg(summary.mid(cameraPrefix.size()));
+    if (summary.startsWith(screenPrefix))
+        return QCoreApplication::translate("Backend", "Screen scanning needs %1.")
+            .arg(summary.mid(screenPrefix.size()).chopped(1));
+    return summary.isEmpty() ? QString()
+                             : QCoreApplication::translate("Backend", summary.toUtf8().constData());
+}
+
 QString encoded(const QString &value)
 {
     return QString::fromLatin1(QUrl::toPercentEncoding(value));
+}
+
+QByteArray scanXml(QByteArray xml)
+{
+    // An XML parser normalizes literal carriage returns, including inside CDATA.
+    // ZBar uses CDATA for text scans, so represent those bytes as character references.
+    qsizetype cursor = 0;
+    while ((cursor = xml.indexOf("<![CDATA[", cursor)) >= 0) {
+        const qsizetype start = cursor + 9;
+        const qsizetype end = xml.indexOf("]]>", start);
+        if (end < 0)
+            break;
+        QByteArray data = xml.mid(start, end - start);
+        data.replace("\r", "]]>&#13;<![CDATA[");
+        xml.replace(start, end - start, data);
+        cursor = start + data.size() + 3;
+    }
+    return xml;
 }
 }
 
@@ -38,6 +72,18 @@ Backend::Backend(QObject *parent) : QObject(parent)
         helper = bin.absoluteFilePath("../qr-handler");
 }
 
+Backend::~Backend()
+{
+    if (activeProcess && activeProcess->state() != QProcess::NotRunning) {
+        activeProcess->disconnect(this);
+        const auto pid = activeProcess->processId();
+        if (pid > 0)
+            ::kill(-pid, SIGKILL);
+        activeProcess->kill();
+        activeProcess->waitForFinished(500);
+    }
+}
+
 QProcess *Backend::run(const QString &program, const QStringList &arguments,
                        const QByteArray &input, Completion complete)
 {
@@ -45,19 +91,23 @@ QProcess *Backend::run(const QString &program, const QStringList &arguments,
     emit changed();
 
     auto *process = new QProcess(this);
+    activeProcess = process;
+    process->setUnixProcessParameters(QProcess::UnixProcessFlag::CreateNewSession);
     connect(process, &QProcess::started, this, [process, input] {
         if (!input.isEmpty())
             process->write(input);
         process->closeWriteChannel();
     });
-    connect(process, &QProcess::errorOccurred, this, [process, complete](QProcess::ProcessError error) {
+    connect(process, &QProcess::errorOccurred, this, [this, process, complete](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) {
+            activeProcess = nullptr;
             complete(-1, {}, tr("Could not start %1. Check your installation.")
                          .arg(QFileInfo(process->program()).fileName()));
             process->deleteLater();
         }
     });
-    connect(process, &QProcess::finished, this, [process, complete](int code, QProcess::ExitStatus status) {
+    connect(process, &QProcess::finished, this, [this, process, complete](int code, QProcess::ExitStatus status) {
+        activeProcess = nullptr;
         const QString error = QString::fromUtf8(process->readAllStandardError()).trimmed();
         complete(status == QProcess::NormalExit ? code : -1, process->readAllStandardOutput(), error);
         process->deleteLater();
@@ -125,8 +175,16 @@ void Backend::create(const QString &type, const QVariantMap &values)
             value += ";H:true";
         value += ";;";
     } else if (type == "url") {
-        if (QUrl(first).scheme().isEmpty())
+        if (!value.contains("://"))
             value.prepend("https://");
+        const QUrl destination(value, QUrl::StrictMode);
+        const auto scheme = destination.scheme();
+        if (!destination.isValid() || destination.host().isEmpty() ||
+            (scheme != "http" && scheme != "https")) {
+            finish(tr("Enter a valid website address."));
+            return;
+        }
+        value = destination.toString(QUrl::FullyEncoded);
     } else if (type == "email") {
         QStringList query;
         if (!field("second").isEmpty())
@@ -169,7 +227,7 @@ void Backend::scan(bool camera, const QString &device)
         [this, camera](int code, const QByteArray &output, const QString &error) {
             cameraProcess = nullptr;
             QString decoded;
-            QString problem = error;
+            QString problem = helperStatus(error);
             if (cameraCanceled) {
                 problem = tr("Camera scan canceled.");
             } else if (code == 0 && camera) {
@@ -181,7 +239,7 @@ void Backend::scan(bool camera, const QString &device)
                 else
                     problem = tr("This QR code contains binary data.");
             } else if (code == 0) {
-                QXmlStreamReader xml(output);
+                QXmlStreamReader xml(scanXml(output));
                 int count = 0;
                 while (!xml.atEnd()) {
                     if (xml.readNext() == QXmlStreamReader::StartElement && xml.name() == u"data") {
@@ -283,7 +341,7 @@ void Backend::share()
             finish({});
             emit manualRequested(QString::fromUtf8(fields[0]), fields[1] == "yes");
         } else {
-            finish(error.isEmpty() ? tr("Could not read the active Wi-Fi profile.") : error);
+            finish(error.isEmpty() ? tr("Could not read the active Wi-Fi profile.") : helperStatus(error));
         }
     });
 }
@@ -295,7 +353,7 @@ void Backend::join()
     message = tr("Connecting through NetworkManager…");
     run(helper, {"_join"}, payload.toUtf8(), [this](int code, const QByteArray &, const QString &error) {
         finish(error.isEmpty() ? (code == 0 ? tr("Connected to Wi-Fi.") :
-                                              tr("Could not connect to Wi-Fi.")) : error);
+                                              tr("Could not connect to Wi-Fi.")) : helperStatus(error));
     });
 }
 

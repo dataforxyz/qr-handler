@@ -22,7 +22,8 @@ ApplicationWindow {
     property int page: 0
     property int selectedType: 0
     property bool revealPassword: false
-    property bool savedPasswordRequired: false
+    property string protectedSsid: ""
+    readonly property bool savedPasswordRequired: protectedSsid.length > 0 && first.text === protectedSsid
     property bool capturingScreen: false
     readonly property color muted: blend(theme.foreground, 0.67)
     readonly property color panel: blend(theme.foreground, 0.05)
@@ -30,6 +31,9 @@ ApplicationWindow {
     readonly property color accentWash: blend(theme.accent, 0.14)
     readonly property bool hasQr: backend.qrImage.length > 0
     readonly property bool hasRead: backend.kind.length > 0
+    readonly property bool working: backend.busy || capturingScreen
+    readonly property bool compact: height < 650
+    readonly property bool dialogOpen: help.visible || expandedQr.visible
     readonly property bool editing: activeFocusItem instanceof TextInput || activeFocusItem instanceof TextEdit
     readonly property var tabs: [qsTr("Scan"), qsTr("Create"), qsTr("Share Wi-Fi")]
     readonly property var types: [
@@ -56,17 +60,21 @@ ApplicationWindow {
     }
 
     function selectPage(index) {
-        if (backend.busy || page === index)
+        if (working || page === index)
             return
         backend.clear()
         revealPassword = false
         page = index
+        editor.contentItem.contentY = 0
         if (index === 1)
             selectType(selectedType)
     }
 
     function selectType(index) {
+        if (working)
+            return
         if (selectedType !== index) {
+            editor.contentItem.contentY = 0
             selectedType = index
             first.clear()
             textBody.clear()
@@ -75,10 +83,10 @@ ApplicationWindow {
             fourth.clear()
             fifth.clear()
             hiddenNetwork.checked = false
+            protectedSsid = ""
         }
         backend.clear()
         revealPassword = false
-        savedPasswordRequired = false
         if (form.key === "text")
             textBody.forceActiveFocus()
         else
@@ -86,15 +94,26 @@ ApplicationWindow {
     }
 
     function startRegion() {
-        if (backend.busy || capturingScreen)
+        if (working)
             return
         capturingScreen = true
         window.hide()
         captureDelay.start()
     }
 
+    function revealField(item) {
+        const viewport = editor.contentItem
+        const top = item.mapToItem(viewport.contentItem, 0, 0).y - 8
+        const bottom = top + item.height + 16
+        if (top < viewport.contentY || bottom - top > viewport.height)
+            viewport.contentY = Math.max(0, top)
+        else if (bottom > viewport.contentY + viewport.height)
+            viewport.contentY = Math.max(0, Math.min(viewport.contentHeight - viewport.height,
+                                                     bottom - viewport.height))
+    }
+
     function generate() {
-        if (savedPasswordRequired && second.text.length === 0)
+        if (working || (savedPasswordRequired && second.text.length === 0))
             return
         revealPassword = false
         backend.create(form.key, {
@@ -104,30 +123,33 @@ ApplicationWindow {
         })
     }
 
-    onClosing: close => {
-        if (backend.busy)
-            close.accepted = false
+    function restoreWindow() {
+        capturingScreen = false
+        window.show()
+        window.requestActivate()
     }
 
     Timer {
         id: captureDelay
         interval: 220
-        onTriggered: backend.scan(false, "")
+        onTriggered: {
+            if (backend.busy)
+                window.restoreWindow()
+            else
+                backend.scan(false, "")
+        }
     }
 
     Connections {
         target: backend
         function onCaptureFinished() {
-            if (window.capturingScreen) {
-                window.capturingScreen = false
-                window.show()
-                window.requestActivate()
-            }
+            if (window.capturingScreen)
+                window.restoreWindow()
         }
         function onManualRequested(ssid, hidden) {
             window.selectPage(1)
             window.selectType(2)
-            window.savedPasswordRequired = true
+            window.protectedSsid = ssid
             first.text = ssid
             second.clear()
             hiddenNetwork.checked = hidden
@@ -135,12 +157,12 @@ ApplicationWindow {
         }
     }
 
-    Shortcut { sequence: "Alt+1"; onActivated: window.selectPage(0) }
-    Shortcut { sequence: "Alt+2"; onActivated: window.selectPage(1) }
-    Shortcut { sequence: "Alt+3"; onActivated: window.selectPage(2) }
+    Shortcut { sequence: "Alt+1"; enabled: !window.dialogOpen; onActivated: window.selectPage(0) }
+    Shortcut { sequence: "Alt+2"; enabled: !window.dialogOpen; onActivated: window.selectPage(1) }
+    Shortcut { sequence: "Alt+3"; enabled: !window.dialogOpen; onActivated: window.selectPage(2) }
     Shortcut {
-        sequence: "Ctrl+Return"
-        enabled: !backend.busy && !window.capturingScreen && !help.visible
+        sequences: ["Ctrl+Return", "Ctrl+Enter"]
+        enabled: !window.working && !window.dialogOpen
         onActivated: {
             if (window.page === 0)
                 window.startRegion()
@@ -152,20 +174,20 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Ctrl+Shift+C"
-        enabled: !backend.busy && !help.visible && backend.payload.length > 0
+        enabled: !window.working && !window.dialogOpen && backend.payload.length > 0
         onActivated: backend.copy(false)
     }
-    Shortcut { sequence: "Ctrl+Q"; enabled: !backend.busy; onActivated: window.close() }
-    Shortcut { sequence: "Escape"; enabled: backend.cameraRunning && !help.visible; onActivated: backend.cancelCamera() }
-    Shortcut { sequence: "F1"; onActivated: help.open() }
+    Shortcut { sequence: "Ctrl+Q"; onActivated: window.close() }
+    Shortcut { sequence: "Escape"; enabled: backend.cameraRunning && !window.dialogOpen; onActivated: backend.cancelCamera() }
+    Shortcut { sequence: "F1"; enabled: !window.dialogOpen; onActivated: help.open() }
     Shortcut {
         sequence: "?"
-        enabled: !window.editing && !help.visible
+        enabled: !window.editing && !window.dialogOpen
         onActivated: help.open()
     }
     Shortcut {
         sequence: "Q"
-        enabled: !backend.busy && !window.editing && !help.visible
+        enabled: !window.editing && !window.dialogOpen
         onActivated: window.close()
     }
 
@@ -212,7 +234,7 @@ ApplicationWindow {
     component Field: Basic.TextField {
         id: field
         Layout.fillWidth: true
-        enabled: !backend.busy
+        enabled: !window.working
         implicitHeight: 48
         font.pixelSize: 14
         selectByMouse: true
@@ -236,17 +258,55 @@ ApplicationWindow {
             font.pixelSize: 11
             elide: Text.ElideRight
         }
-        onActiveFocusChanged: {
-            if (!activeFocus)
-                return
-            const viewport = editor.contentItem
-            const top = field.mapToItem(viewport.contentItem, 0, 0).y - 8
-            const bottom = top + field.height + 16
-            if (top < viewport.contentY)
-                viewport.contentY = Math.max(0, top)
-            else if (bottom > viewport.contentY + viewport.height)
-                viewport.contentY = Math.max(0, Math.min(viewport.contentHeight - viewport.height,
-                                                        bottom - viewport.height))
+        onActiveFocusChanged: if (activeFocus) window.revealField(field)
+        onAccepted: if (window.page === 1) window.generate()
+    }
+
+    component QrPreview: Image {
+        property real availableSide
+        readonly property int modules: sourceSize.width / 8
+        readonly property real pixelRatio: Screen.devicePixelRatio
+        readonly property int pixelsPerModule: modules > 0
+            ? Math.floor(availableSide * pixelRatio / modules) : 0
+
+        width: pixelsPerModule > 0 ? pixelsPerModule * modules / pixelRatio : availableSide
+        height: width
+        source: backend.qrImage
+        smooth: false
+        cache: false
+        Accessible.name: qsTr("Generated QR code")
+    }
+
+    Dialog {
+        id: expandedQr
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(window.width - 48, 620)
+        height: Math.min(window.height - 48, 620)
+        padding: 22
+        modal: true
+        header: null
+        background: Rectangle {
+            color: window.panel
+            border.color: window.line
+            radius: theme.radius
+        }
+        Overlay.modal: Rectangle { color: "#99000000" }
+        contentItem: ColumnLayout {
+            spacing: 12
+            Item {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                QrPreview {
+                    anchors.centerIn: parent
+                    availableSide: Math.min(parent.width, parent.height)
+                }
+            }
+            Action {
+                Layout.alignment: Qt.AlignHCenter
+                text: qsTr("Close")
+                onClicked: expandedQr.close()
+            }
         }
     }
 
@@ -279,7 +339,8 @@ ApplicationWindow {
                     [qsTr("Scan"), "Alt+1"], [qsTr("Create"), "Alt+2"], [qsTr("Share Wi-Fi"), "Alt+3"],
                     [qsTr("Run the main action"), "Ctrl+Enter"],
                     [qsTr("Copy QR contents"), "Ctrl+Shift+C"],
-                    [qsTr("Show shortcuts"), "F1 / ?"], [qsTr("Quit"), "Ctrl+Q / Q"]
+                    [qsTr("Show shortcuts"), "F1 / ?"], [qsTr("Cancel or close dialog"), "Esc"],
+                    [qsTr("Quit"), "Ctrl+Q / Q"]
                 ]
                 delegate: RowLayout {
                     required property var modelData
@@ -299,7 +360,9 @@ ApplicationWindow {
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: 30
-        spacing: 20
+        anchors.topMargin: window.compact ? 20 : 30
+        anchors.bottomMargin: window.compact ? 20 : 30
+        spacing: window.compact ? 15 : 20
         LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
         LayoutMirroring.childrenInherit: true
 
@@ -350,7 +413,7 @@ ApplicationWindow {
                     required property string modelData
                     text: modelData
                     primary: window.page === index
-                    enabled: !backend.busy
+                    enabled: !window.working
                     onClicked: window.selectPage(index)
                 }
             }
@@ -371,13 +434,53 @@ ApplicationWindow {
                 border.color: window.line
                 radius: theme.radius
 
+                ColumnLayout {
+                    id: createHeader
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 23
+                    anchors.topMargin: window.compact ? 18 : 23
+                    spacing: window.compact ? 8 : 12
+                    visible: window.page === 1
+
+                    Heading {
+                        Layout.fillWidth: true
+                        text: qsTr("Create a QR code")
+                    }
+                Flow {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: implicitHeight
+                    spacing: 6
+                    Repeater {
+                        model: window.types
+                        delegate: Action {
+                            required property int index
+                            required property var modelData
+                            text: modelData.name
+                            primary: window.selectedType === index
+                            enabled: !window.working
+                            implicitHeight: 35
+                            leftPadding: 9
+                            rightPadding: 9
+                            onClicked: window.selectType(index)
+                        }
+                    }
+                }
+                }
+
                 ScrollView {
                     id: editor
-                    anchors.fill: parent
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: createHeader.visible ? createHeader.bottom : parent.top
+                    anchors.bottom: parent.bottom
                     anchors.margins: 23
+                    anchors.topMargin: createHeader.visible ? (window.compact ? 8 : 12) : 23
                     anchors.bottomMargin: generateButton.visible ? 23 + generateButton.height + 12 : 23
-                    leftPadding: mirrored ? 10 : 0
-                    rightPadding: mirrored ? 0 : 10
+                    leftPadding: mirrored && window.page === 1 ? 10 : 0
+                    rightPadding: !mirrored && window.page === 1 ? 10 : 0
+                    readonly property bool needsScroll: contentHeight > availableHeight + 1
                     contentWidth: availableWidth
                     contentHeight: editorContents.implicitHeight
                     clip: true
@@ -387,7 +490,7 @@ ApplicationWindow {
                         x: editor.mirrored ? 0 : editor.width - width
                         width: 7
                         height: editor.availableHeight
-                        policy: editor.contentHeight > editor.availableHeight + 1
+                        policy: editor.needsScroll
                                 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
                     }
 
@@ -398,15 +501,14 @@ ApplicationWindow {
 
                         Heading {
                             Layout.fillWidth: true
-                            text: window.page === 0 ? qsTr("Scan a QR code") :
-                                  window.page === 1 ? qsTr("Create a QR code") :
-                                                      qsTr("Share your Wi-Fi")
+                            visible: window.page !== 1
+                            text: window.page === 0 ? qsTr("Scan a QR code") : qsTr("Share your Wi-Fi")
                         }
                         Caption {
                             Layout.fillWidth: true
                             Layout.bottomMargin: 8
+                            visible: window.page !== 1
                             text: window.page === 0 ? qsTr("Read a code on your screen or use your camera.") :
-                                  window.page === 1 ? qsTr("Choose what the code should contain.") :
                                   qsTr("Create a code guests can scan to join your current network.")
                         }
 
@@ -418,13 +520,13 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 text: qsTr("Select screen area")
                                 primary: true
-                                enabled: !backend.busy
+                                enabled: !window.working
                                 onClicked: window.startRegion()
                             }
                             Action {
                                 Layout.fillWidth: true
                                 text: backend.cameraRunning ? qsTr("Cancel camera scan") : qsTr("Scan with camera")
-                                enabled: !backend.busy || backend.cameraRunning
+                                enabled: !window.working || backend.cameraRunning
                                 onClicked: {
                                     if (backend.cameraRunning)
                                         backend.cancelCamera()
@@ -444,41 +546,21 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             spacing: 8
 
-                            Flow {
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: implicitHeight
-                                spacing: 6
-                                Repeater {
-                                    model: window.types
-                                    delegate: Action {
-                                        required property int index
-                                        required property var modelData
-                                        text: modelData.name
-                                        primary: window.selectedType === index
-                                        enabled: !backend.busy
-                                        implicitHeight: 35
-                                        leftPadding: 11
-                                        rightPadding: 11
-                                        onClicked: window.selectType(index)
-                                    }
-                                }
-                            }
-
                             Field {
                                 id: first
                                 visible: window.form.key !== "text"
                                 placeholderText: window.form.first
                                 Accessible.name: placeholderText
-                                onAccepted: window.generate()
                             }
                             Caption {
                                 visible: window.form.key === "text"
                                 text: qsTr("Text")
                             }
                             ScrollView {
+                                id: textEditor
                                 visible: window.form.key === "text"
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 110
+                                Layout.preferredHeight: Math.min(110, Math.max(58, editor.availableHeight - 32))
                                 contentWidth: availableWidth
                                 clip: true
                                 background: Rectangle {
@@ -488,7 +570,8 @@ ApplicationWindow {
                                 }
                                 TextArea {
                                     id: textBody
-                                    enabled: !backend.busy
+                                    onActiveFocusChanged: if (activeFocus) window.revealField(textEditor)
+                                    enabled: !window.working
                                     color: theme.foreground
                                     font.pixelSize: 14
                                     selectByMouse: true
@@ -516,8 +599,9 @@ ApplicationWindow {
                             Field { id: fifth; visible: !!window.form.fifth; placeholderText: window.form.fifth || ""; Accessible.name: placeholderText }
                             CheckBox {
                                 id: hiddenNetwork
+                                onActiveFocusChanged: if (activeFocus) window.revealField(hiddenNetwork)
                                 visible: window.form.key === "wifi"
-                                enabled: !backend.busy
+                                enabled: !window.working
                                 text: qsTr("Hidden network")
                             }
                         }
@@ -531,13 +615,13 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 primary: true
                                 text: qsTr("Show current network")
-                                enabled: !backend.busy
+                                enabled: !window.working
                                 onClicked: backend.share()
                             }
                             Action {
                                 Layout.fillWidth: true
                                 text: qsTr("Enter network details")
-                                enabled: !backend.busy
+                                enabled: !window.working
                                 onClicked: {
                                     window.selectPage(1)
                                     window.selectType(2)
@@ -552,10 +636,12 @@ ApplicationWindow {
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
                     anchors.margins: 23
+                    anchors.leftMargin: 23 + editor.leftPadding
+                    anchors.rightMargin: 23 + editor.rightPadding
                     visible: window.page === 1
                     primary: true
                     text: qsTr("Generate QR code")
-                    enabled: !backend.busy && (!window.savedPasswordRequired || second.text.length > 0)
+                    enabled: !window.working && (!window.savedPasswordRequired || second.text.length > 0)
                     onClicked: window.generate()
                 }
             }
@@ -599,14 +685,9 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         visible: window.hasQr
-                        Image {
+                        QrPreview {
                             anchors.centerIn: parent
-                            width: Math.min(parent.width, parent.height, 320)
-                            height: width
-                            source: backend.qrImage
-                            smooth: false
-                            cache: false
-                            Accessible.name: qsTr("Generated QR code")
+                            availableSide: Math.min(parent.width, parent.height, 320)
                         }
                     }
 
@@ -655,8 +736,8 @@ ApplicationWindow {
                         text: backend.password.length === 0 ? qsTr("Open network") :
                               window.revealPassword ? backend.password : qsTr("Password hidden")
                         textFormat: Text.PlainText
-                        maximumLineCount: 2
-                        elide: Text.ElideRight
+                        wrapMode: Text.WrapAnywhere
+                        font.family: window.revealPassword ? "monospace" : Qt.application.font.family
                     }
 
                     Flow {
@@ -666,15 +747,20 @@ ApplicationWindow {
                         spacing: 7
 
                         Action {
+                            visible: window.hasQr
+                            text: qsTr("Enlarge QR code")
+                            onClicked: expandedQr.open()
+                        }
+                        Action {
                             visible: window.hasRead || backend.network.length === 0
                             text: qsTr("Copy contents")
-                            enabled: !backend.busy
+                            enabled: !window.working
                             onClicked: backend.copy(false)
                         }
                         Action {
                             visible: window.hasRead && backend.payload.toUpperCase().startsWith("WIFI:")
                             primary: true
-                            enabled: !backend.busy
+                            enabled: !window.working
                             text: qsTr("Join Wi-Fi")
                             onClicked: backend.join()
                         }

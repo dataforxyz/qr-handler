@@ -73,18 +73,27 @@ if [[ -e "$BIN_DIR/qr-handler" || -L "$BIN_DIR/qr-handler" ]]; then
 fi
 
 packages=(base-devel qt6-base qt6-declarative qt6-wayland qrencode zbar grim slurp imv imagemagick wl-clipboard libnotify networkmanager)
-required=(qmake6 make qrencode zbarimg zbarcam grim slurp imv magick wl-copy notify-send nmcli)
+required=(qmake6 make g++ qrencode zbarimg zbarcam grim slurp imv magick wl-copy notify-send nmcli)
 missing=()
 for command_name in "${required[@]}"; do
   command -v "$command_name" >/dev/null 2>&1 || missing+=("$command_name")
 done
 
-if ((${#missing[@]})); then
+qt_modules_ready() {
+  local qml plugins
+  qml=$(qmake6 -query QT_INSTALL_QML 2>/dev/null) || return 1
+  plugins=$(qmake6 -query QT_INSTALL_PLUGINS 2>/dev/null) || return 1
+  [[ -f "$qml/QtQuick/Controls/Material/qmldir" ]] &&
+    compgen -G "$plugins/platforms/libqwayland*.so" >/dev/null
+}
+
+if ((${#missing[@]})) || ! qt_modules_ready; then
   if command -v omarchy-pkg-add >/dev/null 2>&1; then
     echo "Installing QR Handler dependencies with omarchy-pkg-add..."
     omarchy-pkg-add "${packages[@]}"
   else
-    echo "Missing required commands: ${missing[*]}" >&2
+    (("${#missing[@]}" == 0)) || echo "Missing required commands: ${missing[*]}" >&2
+    qt_modules_ready || echo "Missing Qt Quick or Qt Wayland runtime modules." >&2
     echo "Install the Arch packages first: ${packages[*]}" >&2
     exit 1
   fi
@@ -96,6 +105,8 @@ for command_name in "${required[@]}"; do
     exit 1
   fi
 done
+
+qt_modules_ready || { echo "Qt Quick or Qt Wayland runtime modules are unavailable." >&2; exit 1; }
 
 "$ROOT/bin/build"
 

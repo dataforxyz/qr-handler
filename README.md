@@ -33,6 +33,8 @@ run `qr-handler`.
 | **Create** | Make codes for links, text, Wi-Fi, email, phone, SMS, or contacts. The code appears as soon as you choose **Generate QR code**. |
 | **Share Wi-Fi** | Show a code for the connected NetworkManager profile. Show or copy its password on demand, or enter network details manually. |
 
+Choose **Enlarge QR code** if a dense QR is difficult to scan.
+
 The camera defaults to `/dev/video0`. Enter another camera path in **Scan** if
 needed. For screen capture, use a Wayland compositor that supports `grim`
 and `slurp`, such as Hyprland.
@@ -53,7 +55,7 @@ Omarchy. Other languages fall back to English.
 | `Alt+1` / `Alt+2` / `Alt+3` | Scan / Create / Share Wi-Fi |
 | `Ctrl+Enter` | Select screen area, generate a QR, or show the current network |
 | `Ctrl+Shift+C` | Copy QR contents |
-| `Esc` | Cancel camera scanning or close the shortcuts dialog |
+| `Esc` | Cancel camera scanning or close a dialog |
 | `F1` or `?` | Show shortcuts |
 | `Ctrl+Q` or `Q` | Quit |
 

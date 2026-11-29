@@ -18,6 +18,7 @@ class Backend : public QObject {
 
 public:
     explicit Backend(QObject *parent = nullptr);
+    ~Backend() override;
     void retranslate();
     Q_INVOKABLE void create(const QString &type, const QVariantMap &values);
     Q_INVOKABLE void scan(bool camera, const QString &device);
@@ -41,6 +42,7 @@ private:
     void classify();
     bool cameraRunning() const { return cameraProcess != nullptr; }
     QString helper;
+    QProcess *activeProcess = nullptr;
     QProcess *cameraProcess = nullptr;
     bool cameraCanceled = false;
     bool busy = false;

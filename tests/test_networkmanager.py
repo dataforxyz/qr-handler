@@ -18,7 +18,9 @@ args=sys.argv[1:]
 with open(os.environ['AUDIT_LOG'],'a') as f:
  f.write(json.dumps([name,*args])+'\\n')
 if name=='nmcli':
- if 'status' in args: print('enp0:ethernet:connected\\nwlp2:wifi:disconnected\\nwlp3:wifi:connected\\nwg0:wireguard:connected (externally)')
+ if 'status' in args:
+  if os.environ.get('LC_ALL') != 'C': sys.exit(5)
+  print('enp0:ethernet:connected\\nwlp2:wifi:disconnected\\nwlp3:wifi:connected\\nwg0:wireguard:connected (externally)')
  elif '--get-values' in args:
   field=args[args.index('--get-values')+1]
   if field=='GENERAL.CON-UUID': print('test-profile-uuid')

@@ -51,13 +51,18 @@ void Theme::reload()
 
     if (qEnvironmentVariableIsSet("HYPRLAND_INSTANCE_SIGNATURE")) {
         auto *hyprctl = new QProcess(this);
-        connect(hyprctl, &QProcess::finished, this, [this, hyprctl] {
+        connect(hyprctl, &QProcess::finished, this, [this, hyprctl](int code, QProcess::ExitStatus status) {
             const auto option = QJsonDocument::fromJson(hyprctl->readAllStandardOutput()).object();
-            radius = qMax(0, option.value("int").toInt());
+            if (status == QProcess::NormalExit && code == 0 && option.value("int").isDouble()) {
+                radius = qMax(0, option.value("int").toInt());
+                emit changed();
+            }
             hyprctl->deleteLater();
-            emit changed();
         });
-        connect(hyprctl, &QProcess::errorOccurred, hyprctl, &QObject::deleteLater);
+        connect(hyprctl, &QProcess::errorOccurred, hyprctl, [hyprctl](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart)
+                hyprctl->deleteLater();
+        });
         hyprctl->start("hyprctl", {"-j", "getoption", "decoration:rounding"});
     }
     emit changed();

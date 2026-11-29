@@ -29,7 +29,7 @@ ask() { # prompt  -> reads a line of text
 
 # Prefer a connected Wi-Fi adapter; retain a disconnected one for QR joining.
 wifi_device() {
-  nmcli --terse --fields DEVICE,TYPE,STATE device status 2>/dev/null |
+  LC_ALL=C nmcli --terse --fields DEVICE,TYPE,STATE device status 2>/dev/null |
     awk -F: '$2 == "wifi" { if (!first) first=$1; if ($3 ~ /^connected/) { print $1; found=1; exit } } END { if (!found && first) print first }'
 }
 
@@ -53,8 +53,8 @@ wait_for_ssid() { # dev ssid [timeout-seconds]
   [[ "$(current_ssid "$dev")" == "$expected" ]]
 }
 
-# Escape a value for the WIFI: QR payload (spec: backslash-escape \ ; , : )
-qr_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/;/\\;/g; s/,/\\,/g; s/:/\\:/g'; }
+# Escape a value for the WIFI: QR payload (spec: backslash-escape \ ; , : " )
+qr_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/;/\\;/g; s/,/\\,/g; s/:/\\:/g; s/"/\\"/g'; }
 # Reverse: drop the escaping backslashes
 qr_unescape() { sed 's/\\\(.\)/\1/g'; }
 
@@ -183,7 +183,7 @@ action_share() {
     note "Could not read Wi-Fi security settings" "Open the network settings and try again."
     return 1
   fi
-  hidden=$(nmcli --escape no --get-values 802-11-wireless.hidden connection show uuid "$uuid" 2>/dev/null)
+  hidden=$(LC_ALL=C nmcli --escape no --get-values 802-11-wireless.hidden connection show uuid "$uuid" 2>/dev/null)
   [[ $hidden == yes ]] && suffix='H:true;'
   if [[ -z $security || $security == -- ]]; then
     show_qr "$ssid" "" "WIFI:T:nopass;S:$(qr_escape "$ssid");$suffix"
@@ -438,10 +438,7 @@ window_join() {
     if [[ $1 == Connecting* ]]; then return; fi
     printf '%s\n' "$@" >&2
   }
-  notify-send() {
-    shift 4
-    printf '%s\n' "$@" >&2
-  }
+  notify-send() { :; }
   command -v nmcli >/dev/null || { printf '%s\n' "Install NetworkManager to join Wi-Fi." >&2; return 1; }
   connect_from_qr "$data"
 }
