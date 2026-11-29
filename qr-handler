@@ -401,8 +401,86 @@ action_inspect_camera() { local d; d=$(decode_camera) || exit 0; inspect_data "$
 action_inspect_screen() { local d; d=$(decode_region) || exit 0; inspect_data "$d"; }
 
 # Native window adapters use stdout for data and stderr for status.
+camera_exposure_limits() {
+  local controls
+  controls=$(LC_ALL=C timeout --foreground 1 v4l2-ctl -d "$device" --list-ctrls 2>/dev/null) || return 1
+  saved_mode=$(sed -nE 's/^ *auto_exposure .* value=([0-9]+).*/\1/p' <<<"$controls")
+  read -r minimum maximum step saved_time <<<"$(sed -nE 's/^ *exposure_time_absolute .* min=([0-9]+) max=([0-9]+) step=([0-9]+).* value=([0-9]+).*/\1 \2 \3 \4/p' <<<"$controls")"
+  [[ -n $saved_mode && -n $saved_time && $step != 0 ]]
+}
+
+camera_control() {
+  timeout --foreground 1 v4l2-ctl -d "$device" --set-ctrl="$1" >/dev/null 2>&1
+}
+
+camera_set_exposure() {
+  # V4L2 exposes absolute exposure in units of 100 microseconds.
+  local target="$1"
+  ((target < minimum)) && target=$minimum
+  ((target > maximum)) && target=$maximum
+  target=$((minimum + (target - minimum) / step * step))
+  camera_control "exposure_time_absolute=$target"
+}
+
+camera_restore_exposure() {
+  local failed=false
+  camera_control "exposure_time_absolute=$saved_time" || failed=true
+  camera_control "auto_exposure=$saved_mode" || failed=true
+  if [[ $failed == true ]]; then
+    printf '%s\n' 'Camera exposure could not be restored.' >&2
+    return 1
+  fi
+}
+
+camera_pause() {
+  sleep 2 &
+  delay=$!
+  wait "$delay"
+  delay=""
+}
+
+camera_adapt() {
+  local changed=false delay=""
+  trap 'exit 0' TERM HUP INT
+  trap 'trap "" TERM HUP INT; [[ -z $delay ]] || kill "$delay" 2>/dev/null; if [[ $changed == true ]]; then camera_restore_exposure; fi' EXIT
+  camera_pause
+  camera_exposure_limits || exit 0
+
+  # Keep one preview running and give its decoder two seconds at each exposure.
+  while true; do
+    changed=true
+    if ! camera_control auto_exposure=1; then
+      changed=false
+      exit 0
+    fi
+    camera_set_exposure 30 || exit 0
+    camera_pause
+    camera_set_exposure 200 || exit 0
+    camera_pause
+    camera_restore_exposure || exit 0
+    changed=false
+    camera_pause
+  done
+}
+
+camera_cleanup() {
+  trap '' TERM HUP INT
+  if [[ -n $tuner ]]; then
+    kill "$tuner" 2>/dev/null
+  fi
+  if [[ -n $preview ]]; then
+    kill "$preview" 2>/dev/null
+    wait "$preview" 2>/dev/null
+  fi
+  if [[ -n $tuner ]]; then
+    wait "$tuner" 2>/dev/null
+  elif [[ $manual == true ]]; then
+    camera_restore_exposure
+  fi
+}
+
 window_camera() {
-  local device="${1:-/dev/video0}" exposure="${2:-auto}" resolution="${3:-}"
+  local device="${1:-/dev/video0}" exposure="${2:-adaptive}" resolution="${3:-}"
   local -a args=(--nodbus --quiet --raw --oneshot -Sdisable -Sqrcode.enable)
   command -v zbarcam >/dev/null || { printf '%s\n' "Install zbar to scan with a camera." >&2; return 1; }
   [[ $device == /* && -c $device ]] || { printf '%s\n' "Camera device is unavailable: $device" >&2; return 1; }
@@ -411,46 +489,36 @@ window_camera() {
     exec zbarcam "${args[@]}" "$device" 2>/dev/null
   fi
 
-  # V4L2 exposes absolute exposure in units of 100 microseconds.
-  local target
-  case $exposure in
-    glare) target=30 ;;
-    low-light) target=200 ;;
-    *) return 1 ;;
-  esac
-  local controls saved_mode saved_time minimum maximum step preview result
-  controls=$(LC_ALL=C timeout 1 v4l2-ctl -d "$device" --list-ctrls 2>/dev/null)
-  saved_mode=$(sed -nE 's/^ *auto_exposure .* value=([0-9]+).*/\1/p' <<<"$controls")
-  read -r minimum maximum step saved_time <<<"$(sed -nE 's/^ *exposure_time_absolute .* min=([0-9]+) max=([0-9]+) step=([0-9]+).* value=([0-9]+).*/\1 \2 \3 \4/p' <<<"$controls")"
+  local saved_mode saved_time minimum maximum step preview="" tuner="" target result manual=false
   local unavailable="Manual exposure is unavailable. Try the camera default."
-  if [[ -z $saved_mode || -z $saved_time || $step == 0 ]]; then
-    printf '%s\n' "$unavailable" >&2
-    return 1
-  fi
-  ((target < minimum)) && target=$minimum
-  ((target > maximum)) && target=$maximum
-  target=$((minimum + (target - minimum) / step * step))
-
-  restore_exposure() {
-    # Restore the exposure while manual mode is active, then restore its previous mode.
-    local failed=false
-    timeout --foreground 1 v4l2-ctl -d "$device" --set-ctrl="exposure_time_absolute=$saved_time" >/dev/null 2>&1 || failed=true
-    timeout --foreground 1 v4l2-ctl -d "$device" --set-ctrl="auto_exposure=$saved_mode" >/dev/null 2>&1 || failed=true
-    if [[ $failed == true ]]; then
-      printf '%s\n' 'Camera exposure could not be restored.' >&2
-    fi
-  }
-  trap restore_exposure EXIT
   trap 'exit 143' TERM HUP INT
-  if ! timeout --foreground 1 v4l2-ctl -d "$device" --set-ctrl=auto_exposure=1 >/dev/null 2>&1 ||
-     ! timeout --foreground 1 v4l2-ctl -d "$device" --set-ctrl="exposure_time_absolute=$target" >/dev/null 2>&1; then
-    printf '%s\n' "$unavailable" >&2
-    exit 1
+  trap camera_cleanup EXIT
+  if [[ $exposure == adaptive ]]; then
+    zbarcam "${args[@]}" "$device" 2>/dev/null &
+    preview=$!
+    camera_adapt &
+    tuner=$!
+  else
+    case $exposure in
+      glare) target=30 ;;
+      low-light) target=200 ;;
+      *) exit 1 ;;
+    esac
+    if ! camera_exposure_limits; then
+      printf '%s\n' "$unavailable" >&2
+      exit 1
+    fi
+    manual=true
+    if ! camera_control auto_exposure=1 || ! camera_set_exposure "$target"; then
+      printf '%s\n' "$unavailable" >&2
+      exit 1
+    fi
+    zbarcam "${args[@]}" "$device" 2>/dev/null &
+    preview=$!
   fi
-  zbarcam "${args[@]}" "$device" 2>/dev/null &
-  preview=$!
   wait "$preview"
   result=$?
+  preview=""
   exit "$result"
 }
 

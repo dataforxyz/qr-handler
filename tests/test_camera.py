@@ -22,9 +22,19 @@ case "$3" in
 esac
 """
 PREVIEW = """#!/usr/bin/env bash
-printf '%s\n' "$@" >"$PREVIEW_LOG"
+printf '%s\n' "$@" >>"$PREVIEW_LOG"
 if [[ ${WAIT_FOR_CANCEL:-} == 1 ]]; then
   exec sleep 60
+fi
+if [[ ${WAIT_FOR_ADAPTIVE:-} == 1 ]]; then
+  for ((attempt = 0; attempt < 120; attempt++)); do
+    if grep -q -- '--set-ctrl=exposure_time_absolute=200' "$DRIVER_LOG" 2>/dev/null; then
+      printf 'synthetic QR\n'
+      exit 0
+    fi
+    sleep 0.05
+  done
+  exit 1
 fi
 printf 'synthetic QR\n'
 """
@@ -84,7 +94,21 @@ def main():
         assert unsupported.returncode != 0
         assert b"Manual exposure is unavailable" in unsupported.stderr
         assert not driver_log.exists() and not preview_log.exists()
-    print("PASS: camera defaults, resolution, exposure presets, restoration, and missing controls")
+
+        immediate = subprocess.run(command, env=env, capture_output=True, timeout=5, check=True)
+        assert immediate.stdout == b"synthetic QR\n"
+        assert not driver_log.exists()
+        preview_log.unlink()
+
+        adaptive = subprocess.run(command, env=dict(env, WAIT_FOR_ADAPTIVE="1"),
+                                  capture_output=True, timeout=9, check=True)
+        assert adaptive.stdout == b"synthetic QR\n"
+        assert preview_log.read_text().splitlines().count("/dev/null") == 1
+        assert driver_log.read_text().splitlines() == [
+            "--set-ctrl=auto_exposure=1", "--set-ctrl=exposure_time_absolute=30",
+            "--set-ctrl=exposure_time_absolute=200", *restored,
+        ]
+    print("PASS: adaptive exposure, single preview, fixed presets, resolution, and restoration")
 
 
 if __name__ == "__main__":

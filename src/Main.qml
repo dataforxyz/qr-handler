@@ -353,6 +353,7 @@ ApplicationWindow {
                 textRole: "label"
                 valueRole: "value"
                 model: [
+                    { label: qsTr("Adaptive"), value: "adaptive" },
                     { label: qsTr("Camera default"), value: "auto" },
                     { label: qsTr("Reduce glare"), value: "glare" },
                     { label: qsTr("Low light"), value: "low-light" }
@@ -374,7 +375,7 @@ ApplicationWindow {
             }
             Caption {
                 Layout.fillWidth: true
-                text: qsTr("Settings apply to the next scan. Tilt a reflective code slightly to move glare off it.")
+                text: qsTr("Adaptive tries different exposures automatically on supported cameras. Tilt a reflective code to move glare off it.")
             }
             RowLayout {
                 Layout.fillWidth: true

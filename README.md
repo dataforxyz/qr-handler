@@ -35,11 +35,12 @@ run `qr-handler`.
 
 Choose **Enlarge QR code** if a dense QR is difficult to scan.
 
-Open **Scan → Camera settings** to choose a device, exposure, or resolution
-for the next scan. Try **Reduce glare** for a washed-out code and **Low light**
-for a dark scene. Resolution is requested from the camera driver. Manual
-exposure requires V4L2 support, and the app restores the prior exposure when the
-scan ends. The device defaults to `/dev/video0`. For screen capture, use a Wayland compositor that supports `grim`
+Camera scans start with the camera’s normal exposure. If the code takes time
+to read, **Adaptive** cycles through shorter and longer exposures about every
+two seconds on supported V4L2 cameras. The preview keeps running, and the app
+restores the original exposure when the scan ends. **Scan → Camera settings**
+also offers fixed exposure presets and a resolution request for the next scan.
+The device defaults to `/dev/video0`. For screen capture, use a Wayland compositor that supports `grim`
 and `slurp`, such as Hyprland.
 
 Scan results stay in the window until you scan again, switch workflows, or close

@@ -1,4 +1,6 @@
 {
+  "Adaptive": "Adaptativa",
+  "Adaptive tries different exposures automatically on supported cameras. Tilt a reflective code to move glare off it.": "La exposición adaptativa prueba distintos ajustes en cámaras compatibles. Inclina el código para apartar el reflejo.",
   "Calendar event": "Evento de calendario",
   "Camera exposure could not be restored.": "No se pudo restablecer la exposición de la cámara.",
   "Camera default": "Configuración de la cámara",
@@ -88,7 +90,6 @@
   "Select an area containing just one QR code.": "Selecciona un área con un solo código QR.",
   "Select screen area": "Seleccionar área de la pantalla",
   "Select the area containing the QR code.": "Selecciona el área que contiene el código QR.",
-  "Settings apply to the next scan. Tilt a reflective code slightly to move glare off it.": "Los ajustes se aplican al próximo escaneo. Inclina un poco el código para apartar el reflejo.",
   "Share Wi-Fi": "Compartir Wi-Fi",
   "Share your Wi-Fi": "Comparte tu red Wi-Fi",
   "Shortcuts": "Atajos",
