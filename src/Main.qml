@@ -461,6 +461,8 @@ ApplicationWindow {
     Dialog {
         id: historyDialog
         property bool scans: true
+        property bool confirmClear: false
+        property string clearStatus: ""
         property var entries: []
         parent: Overlay.overlay
         anchors.centerIn: parent
@@ -470,6 +472,8 @@ ApplicationWindow {
         header: null
         onOpened: historyClose.forceActiveFocus()
         onAboutToShow: {
+            confirmClear = false
+            clearStatus = ""
             scans = window.page === 0
             entries = backend.history(scans)
         }
@@ -510,14 +514,27 @@ ApplicationWindow {
                 visible: historyList.count === 0
                 text: qsTr("No history yet.")
             }
+            Caption {
+                visible: historyDialog.clearStatus.length > 0
+                Layout.fillWidth: true
+                text: historyDialog.clearStatus
+            }
             RowLayout {
                 Layout.fillWidth: true
                 Action {
-                    text: qsTr("Clear history")
+                    text: historyDialog.confirmClear ? qsTr("Confirm clear") : qsTr("Clear history")
                     enabled: historyList.count > 0
                     onClicked: {
-                        backend.clearHistory(historyDialog.scans)
+                        if (!historyDialog.confirmClear) {
+                            historyDialog.confirmClear = true
+                            historyDialog.clearStatus = qsTr("Select Confirm clear to delete this history.")
+                            return
+                        }
+                        historyDialog.confirmClear = false
+                        historyDialog.clearStatus = backend.clearHistory(historyDialog.scans)
+                            ? qsTr("History cleared.") : qsTr("Could not clear history.")
                         historyDialog.entries = backend.history(historyDialog.scans)
+                        historyClose.forceActiveFocus()
                     }
                 }
                 Item { Layout.fillWidth: true }
