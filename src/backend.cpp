@@ -13,6 +13,7 @@
 #include <QLockFile>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QTimer>
 #include <QUrl>
@@ -223,11 +224,13 @@ void Backend::remember(bool scans, const QString &value)
         emit historyChanged();
 }
 
-void Backend::clearHistory(bool scans)
+bool Backend::clearHistory(bool scans)
 {
-    message = updateHistory(scans, {}) ? QString() : tr("Could not clear history.");
+    const bool saved = updateHistory(scans, {});
+    message = saved ? QString() : tr("Could not clear history.");
     emit historyChanged();
     emit changed();
+    return saved;
 }
 
 void Backend::openHistory(bool scans, const QString &value)
@@ -329,6 +332,31 @@ void Backend::create(const QString &type, const QVariantMap &values)
         value += "\r\nEND:VCARD";
     }
     generate(value, true);
+}
+
+QVariantMap Backend::cameraPreferences() const
+{
+    QSettings settings(QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
+                           + "/preferences.ini", QSettings::IniFormat);
+    settings.beginGroup("camera");
+    return {{"device", settings.value("device", "")},
+            {"customPath", settings.value("customPath", "")},
+            {"exposure", settings.value("exposure", "adaptive")},
+            {"resolution", settings.value("resolution", "")}};
+}
+
+void Backend::saveCameraPreferences(const QVariantMap &preferences)
+{
+    QSettings settings(QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
+                           + "/preferences.ini", QSettings::IniFormat);
+    settings.beginGroup("camera");
+    for (const auto *key : {"device", "customPath", "exposure", "resolution"})
+        settings.setValue(key, preferences.value(key));
+    settings.sync();
+    if (settings.status() != QSettings::NoError) {
+        message = tr("Could not save settings.");
+        emit changed();
+    }
 }
 
 QVariantList Backend::cameraDevices() const

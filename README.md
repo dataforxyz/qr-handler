@@ -40,6 +40,10 @@ stored locally. Wi-Fi and authenticator QR payloads are excluded.
 
 Choose **Enlarge QR code** if a dense QR is difficult to scan.
 
+**Settings** brings together the camera device, exposure, and resolution, with
+controls to clear Scan and Create history independently. Camera preferences
+are saved locally. The window follows Omarchy's theme and language.
+
 Camera scans start with the camera’s normal exposure. If the code takes time
 to read, **Adaptive** cycles through shorter and longer exposures about every
 half second on supported V4L2 cameras. The preview keeps running, and the app

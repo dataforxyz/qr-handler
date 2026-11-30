@@ -40,7 +40,10 @@ ApplicationWindow {
         (earlierHistory.length > 0 || (!hasRead && !hasQr && recentHistory.length === 0))
     readonly property bool working: backend.busy || capturingScreen
     readonly property bool compact: height < 650
-    readonly property bool cameraReady: cameraDevice.currentValue !== "custom" || customCameraDevice.text.trim().length > 0
+    readonly property int cardMargin: compact ? 18 : 24
+    property var cameraPreferences: backend.cameraPreferences
+    readonly property bool cameraReady: cameraPreferences.device !== "custom" ||
+        cameraPreferences.customPath.trim().length > 0
     readonly property bool dialogOpen: help.visible || expandedQr.visible || cameraSettings.visible || savedWifiDialog.visible || historyDialog.visible
     readonly property bool editing: activeFocusItem instanceof TextInput || activeFocusItem instanceof TextEdit
     readonly property var tabs: [qsTr("Scan"), qsTr("Create"), qsTr("Share Wi-Fi")]
@@ -71,6 +74,7 @@ ApplicationWindow {
 
     Component.onCompleted: refreshHistory()
     onPageChanged: refreshHistory()
+    onHasQrChanged: if (!hasQr) revealPassword = false
 
     function blend(tint, amount) {
         const base = theme.background
@@ -123,9 +127,9 @@ ApplicationWindow {
 
     function startCamera() {
         if (!working && cameraReady)
-            backend.scan(true, cameraDevice.currentValue === "custom"
-                         ? customCameraDevice.text.trim() : (cameraDevice.currentValue || ""),
-                         cameraExposure.currentValue, cameraResolution.currentValue)
+            backend.scan(true, cameraPreferences.device === "custom"
+                         ? cameraPreferences.customPath.trim() : cameraPreferences.device,
+                         cameraPreferences.exposure, cameraPreferences.resolution)
     }
 
     function revealField(item) {
@@ -139,8 +143,13 @@ ApplicationWindow {
                                                      bottom - viewport.height))
     }
 
+    function invalidateCreatePreview() {
+        if (page === 1 && hasQr)
+            backend.clear()
+    }
+
     function generate() {
-        if (working || (savedPasswordRequired && second.text.length === 0))
+        if (working || dialogOpen || (savedPasswordRequired && second.text.length === 0))
             return
         revealPassword = false
         backend.create(form.key, {
@@ -264,6 +273,18 @@ ApplicationWindow {
         }
     }
 
+    component Select: ComboBox {
+        id: select
+        implicitHeight: 46
+        topInset: 0
+        bottomInset: 0
+        background: Rectangle {
+            radius: theme.radius
+            color: window.color
+            border.color: select.activeFocus ? theme.accent : window.line
+        }
+    }
+
     component Field: Basic.TextField {
         id: field
         property bool scrollOnFocus: true
@@ -293,7 +314,8 @@ ApplicationWindow {
             elide: Text.ElideRight
         }
         onActiveFocusChanged: if (activeFocus && scrollOnFocus) window.revealField(field)
-        onAccepted: if (window.page === 1) window.generate()
+        onAccepted: if (scrollOnFocus && window.page === 1) window.generate()
+        onTextEdited: if (scrollOnFocus) window.invalidateCreatePreview()
     }
 
     component HistoryEntry: Action {
@@ -530,7 +552,7 @@ ApplicationWindow {
                 font.pixelSize: 19
                 font.weight: Font.DemiBold
             }
-            ComboBox {
+            Select {
                 id: savedWifiPicker
                 Layout.fillWidth: true
                 Accessible.name: qsTr("Saved Wi-Fi networks")
@@ -566,17 +588,66 @@ ApplicationWindow {
 
     Dialog {
         id: cameraSettings
+        property bool fromScan: false
+        property int scanCount: 0
+        property int createCount: 0
+        property string pendingClear: ""
+        property string historyStatus: ""
+        function refreshHistoryCounts() {
+            scanCount = backend.history(true).length
+            createCount = backend.history(false).length
+        }
+        function clearHistoryFor(scans) {
+            const target = scans ? "scan" : "create"
+            if (pendingClear !== target) {
+                pendingClear = target
+                historyStatus = qsTr("Select Confirm clear to delete this history.")
+                return
+            }
+            pendingClear = ""
+            historyStatus = backend.clearHistory(scans) ? qsTr("History cleared.") : qsTr("Could not clear history.")
+            refreshHistoryCounts()
+        }
         parent: Overlay.overlay
         anchors.centerIn: parent
-        width: 410
-        padding: 20
+        width: Math.min(680, window.width - 48)
+        height: Math.min(implicitHeight, window.height - 32)
+        padding: window.compact ? 16 : 20
         modal: true
         header: null
+        function savePreferences() {
+            const path = customCameraDevice.text.trim()
+            const keepDevice = cameraDevice.currentValue === "custom" && !path
+            const updated = {
+                device: keepDevice ? window.cameraPreferences.device : (cameraDevice.currentValue || ""),
+                customPath: keepDevice ? window.cameraPreferences.customPath : path,
+                exposure: cameraExposure.currentValue || "adaptive",
+                resolution: cameraResolution.currentValue || ""
+            }
+            if (Object.keys(updated).some(key => updated[key] !== window.cameraPreferences[key])) {
+                window.cameraPreferences = updated
+                backend.saveCameraPreferences(updated)
+            }
+        }
         onAboutToShow: {
-            const selected = cameraDevice.currentValue
-            cameraDevice.detected = backend.cameraDevices()
-            const index = cameraDevice.indexOfValue(selected)
-            cameraDevice.currentIndex = index < 0 ? 0 : index
+            refreshHistoryCounts()
+            pendingClear = ""
+            historyStatus = ""
+            const prefs = window.cameraPreferences
+            const detected = backend.cameraDevices()
+            if (prefs.device && prefs.device !== "custom" && !detected.some(item => item.value === prefs.device)) {
+                detected.push({ label: qsTr("Unavailable camera (%1)").arg(prefs.device), value: prefs.device })
+            }
+            cameraDevice.detected = detected
+            cameraDevice.currentIndex = Math.max(0, cameraDevice.indexOfValue(prefs.device))
+            customCameraDevice.text = prefs.customPath
+            cameraExposure.currentIndex = Math.max(0, cameraExposure.indexOfValue(prefs.exposure))
+            cameraResolution.currentIndex = Math.max(0, cameraResolution.indexOfValue(prefs.resolution))
+        }
+        onOpened: settingsClose.forceActiveFocus()
+        onClosed: {
+            savePreferences()
+            fromScan = false
         }
         background: Rectangle {
             color: window.panel
@@ -585,80 +656,148 @@ ApplicationWindow {
         }
         Overlay.modal: Rectangle { color: "#99000000" }
         contentItem: ColumnLayout {
-            spacing: 10
+            spacing: 14
             Label {
-                text: qsTr("Camera settings")
+                text: qsTr("Settings")
                 color: theme.foreground
-                font.pixelSize: 19
+                font.pixelSize: 21
                 font.weight: Font.DemiBold
             }
-            Caption { text: qsTr("Camera") }
-            ComboBox {
-                id: cameraDevice
-                property var detected: []
+            ScrollView {
+                id: settingsScroll
                 Layout.fillWidth: true
-                Accessible.name: qsTr("Camera")
-                textRole: "label"
-                valueRole: "value"
-                model: [{ label: qsTr("Automatic (first available)"), value: "" }]
-                    .concat(detected, [{ label: qsTr("Custom device…"), value: "custom" }])
-            }
-            Caption {
-                Layout.fillWidth: true
-                visible: cameraDevice.detected.length === 0
-                text: qsTr("No cameras detected.")
-            }
-            Field {
-                id: customCameraDevice
-                visible: cameraDevice.currentValue === "custom"
-                scrollOnFocus: false
-                placeholderText: qsTr("Device path (for example, /dev/video2)")
-                Accessible.name: qsTr("Camera device")
-            }
-            Caption { text: qsTr("Exposure") }
-            ComboBox {
-                id: cameraExposure
-                Layout.fillWidth: true
-                Accessible.name: qsTr("Exposure")
-                textRole: "label"
-                valueRole: "value"
-                model: [
-                    { label: qsTr("Adaptive"), value: "adaptive" },
-                    { label: qsTr("Camera default"), value: "auto" },
-                    { label: qsTr("Reduce glare"), value: "glare" },
-                    { label: qsTr("Low light"), value: "low-light" }
-                ]
-            }
-            Caption { text: qsTr("Resolution") }
-            ComboBox {
-                id: cameraResolution
-                Layout.fillWidth: true
-                Accessible.name: qsTr("Resolution")
-                textRole: "label"
-                valueRole: "value"
-                model: [
-                    { label: qsTr("Camera default"), value: "" },
-                    { label: "640 × 480", value: "640x480" },
-                    { label: "1280 × 720", value: "1280x720" },
-                    { label: "1920 × 1080", value: "1920x1080" }
-                ]
-            }
-            Caption {
-                Layout.fillWidth: true
-                text: qsTr("Adaptive tries different exposures automatically on supported cameras. Tilt a reflective code to move glare off it.")
+                Layout.fillHeight: true
+                Layout.preferredHeight: settingsBody.implicitHeight
+                contentWidth: availableWidth
+                contentHeight: settingsBody.implicitHeight
+                clip: true
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                RowLayout {
+                    id: settingsBody
+                    width: settingsScroll.availableWidth
+                    spacing: 20
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 350
+                        Layout.alignment: Qt.AlignTop
+                        spacing: 8
+                        Label {
+                            text: qsTr("Camera scanning")
+                            color: theme.foreground
+                            font.pixelSize: 16
+                            font.weight: Font.DemiBold
+                        }
+                        Caption { text: qsTr("Camera") }
+                        Select {
+                            id: cameraDevice
+                            property var detected: []
+                            Layout.fillWidth: true
+                            Accessible.name: qsTr("Camera")
+                            textRole: "label"
+                            valueRole: "value"
+                            model: [{ label: qsTr("Automatic (first available)"), value: "" }]
+                                .concat(detected, [{ label: qsTr("Custom device…"), value: "custom" }])
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            visible: cameraDevice.detected.length === 0 && cameraDevice.currentValue !== "custom"
+                            text: qsTr("No cameras detected.")
+                        }
+                        Field {
+                            id: customCameraDevice
+                            visible: cameraDevice.currentValue === "custom"
+                            scrollOnFocus: false
+                            placeholderText: qsTr("Device path (for example, /dev/video2)")
+                            Accessible.name: qsTr("Camera device")
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            visible: cameraDevice.currentValue === "custom" && !customCameraDevice.text.trim()
+                            text: qsTr("Enter a path to use a custom camera.")
+                        }
+                        Caption { text: qsTr("Exposure") }
+                        Select {
+                            id: cameraExposure
+                            Layout.fillWidth: true
+                            Accessible.name: qsTr("Exposure")
+                            textRole: "label"
+                            valueRole: "value"
+                            model: [
+                                { label: qsTr("Adaptive"), value: "adaptive" },
+                                { label: qsTr("Camera default"), value: "auto" },
+                                { label: qsTr("Reduce glare"), value: "glare" },
+                                { label: qsTr("Low light"), value: "low-light" }
+                            ]
+                        }
+                        Caption { text: qsTr("Resolution") }
+                        Select {
+                            id: cameraResolution
+                            Layout.fillWidth: true
+                            Accessible.name: qsTr("Resolution")
+                            textRole: "label"
+                            valueRole: "value"
+                            model: [
+                                { label: qsTr("Camera default"), value: "" },
+                                { label: "640 × 480", value: "640x480" },
+                                { label: "1280 × 720", value: "1280x720" },
+                                { label: "1920 × 1080", value: "1920x1080" }
+                            ]
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            text: qsTr("Adaptive tries different exposures automatically on supported cameras. Tilt a reflective code to move glare off it.")
+                        }
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 220
+                        Layout.alignment: Qt.AlignTop
+                        spacing: 8
+                        Label {
+                            text: qsTr("History")
+                            color: theme.foreground
+                            font.pixelSize: 16
+                            font.weight: Font.DemiBold
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            text: qsTr("Scan and Create history are stored on this device. Wi-Fi and authenticator codes are excluded.")
+                        }
+                        Action {
+                            Layout.fillWidth: true
+                            text: cameraSettings.pendingClear === "scan" ? qsTr("Confirm clear") : qsTr("Clear scan history")
+                            enabled: cameraSettings.scanCount > 0
+                            onClicked: cameraSettings.clearHistoryFor(true)
+                        }
+                        Action {
+                            Layout.fillWidth: true
+                            text: cameraSettings.pendingClear === "create" ? qsTr("Confirm clear") : qsTr("Clear create history")
+                            enabled: cameraSettings.createCount > 0
+                            onClicked: cameraSettings.clearHistoryFor(false)
+                        }
+                        Caption {
+                            visible: cameraSettings.historyStatus.length > 0
+                            Layout.fillWidth: true
+                            text: cameraSettings.historyStatus
+                        }
+                    }
+                }
             }
             RowLayout {
                 Layout.fillWidth: true
                 Item { Layout.fillWidth: true }
                 Action {
+                    id: settingsClose
                     text: qsTr("Close")
                     onClicked: cameraSettings.close()
                 }
                 Action {
+                    visible: cameraSettings.fromScan
                     text: qsTr("Scan with camera")
                     primary: true
-                    enabled: window.cameraReady
+                    enabled: cameraDevice.currentValue !== "custom" || customCameraDevice.text.trim().length > 0
                     onClicked: {
+                        cameraSettings.savePreferences()
                         cameraSettings.close()
                         window.startCamera()
                     }
@@ -763,6 +902,11 @@ ApplicationWindow {
                 enabled: !window.working
                 onClicked: historyDialog.open()
             }
+            Action {
+                text: qsTr("Settings")
+                enabled: !window.working
+                onClicked: cameraSettings.open()
+            }
             Action { text: qsTr("Shortcuts"); onClicked: help.open() }
         }
 
@@ -802,8 +946,7 @@ ApplicationWindow {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: parent.top
-                    anchors.margins: 23
-                    anchors.topMargin: window.compact ? 18 : 23
+                    anchors.margins: window.cardMargin
                     spacing: window.compact ? 8 : 12
                     visible: window.page === 1
 
@@ -838,11 +981,11 @@ ApplicationWindow {
                     anchors.right: parent.right
                     anchors.top: createHeader.visible ? createHeader.bottom : parent.top
                     anchors.bottom: parent.bottom
-                    anchors.margins: 23
-                    anchors.topMargin: createHeader.visible ? (window.compact ? 8 : 12) : 23
-                    anchors.bottomMargin: generateButton.visible ? 23 + generateButton.height + 12 : 23
-                    leftPadding: mirrored && window.page === 1 ? 10 : 0
-                    rightPadding: !mirrored && window.page === 1 ? 10 : 0
+                    anchors.margins: window.cardMargin
+                    anchors.topMargin: createHeader.visible ? (window.compact ? 8 : 12) : window.cardMargin
+                    anchors.bottomMargin: generateButton.visible ? window.cardMargin + generateButton.height + 12 : window.cardMargin
+                    leftPadding: mirrored && needsScroll ? 10 : 0
+                    rightPadding: !mirrored && needsScroll ? 10 : 0
                     readonly property bool needsScroll: contentHeight > availableHeight + 1
                     contentWidth: availableWidth
                     contentHeight: editorContents.implicitHeight
@@ -872,7 +1015,7 @@ ApplicationWindow {
                             Layout.bottomMargin: 8
                             visible: window.page !== 1
                             text: window.page === 0 ? qsTr("Read a code on your screen or use your camera.") :
-                                  qsTr("Create a code guests can scan to join your current network.")
+                                  qsTr("Create a code guests can scan to join a Wi-Fi network.")
                         }
 
                         ColumnLayout {
@@ -901,10 +1044,13 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 text: qsTr("Camera settings")
                                 enabled: !window.working
-                                onClicked: cameraSettings.open()
+                                onClicked: {
+                                    cameraSettings.fromScan = true
+                                    cameraSettings.open()
+                                }
                             }
                             Caption {
-                                visible: cameraExposure.currentValue === "adaptive"
+                                visible: window.cameraPreferences.exposure === "adaptive"
                                 Layout.fillWidth: true
                                 text: qsTr("On supported cameras, exposure changes about every half second. Hold the code steady for a second or two.")
                             }
@@ -940,6 +1086,7 @@ ApplicationWindow {
                                 }
                                 TextArea {
                                     id: textBody
+                                    onTextChanged: window.invalidateCreatePreview()
                                     onActiveFocusChanged: if (activeFocus) window.revealField(textEditor)
                                     enabled: !window.working
                                     color: theme.foreground
@@ -969,6 +1116,8 @@ ApplicationWindow {
                             Field { id: fifth; visible: !!window.form.fifth; placeholderText: window.form.fifth || ""; Accessible.name: placeholderText }
                             CheckBox {
                                 id: hiddenNetwork
+                                leftPadding: 0
+                                onToggled: window.invalidateCreatePreview()
                                 onActiveFocusChanged: if (activeFocus) window.revealField(hiddenNetwork)
                                 visible: window.form.key === "wifi"
                                 enabled: !window.working
@@ -1017,9 +1166,9 @@ ApplicationWindow {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
-                    anchors.margins: 23
-                    anchors.leftMargin: 23 + editor.leftPadding
-                    anchors.rightMargin: 23 + editor.rightPadding
+                    anchors.margins: window.cardMargin
+                    anchors.leftMargin: window.cardMargin + editor.leftPadding
+                    anchors.rightMargin: window.cardMargin + editor.rightPadding
                     visible: window.page === 1
                     primary: true
                     text: qsTr("Generate QR code")
@@ -1040,7 +1189,7 @@ ApplicationWindow {
                 ColumnLayout {
                     id: resultColumn
                     anchors.fill: parent
-                    anchors.margins: window.compact ? 18 : 24
+                    anchors.margins: window.cardMargin
                     spacing: 12
                     // Reserve space for the preview and its controls before showing history.
                     readonly property real historyRoom: height - resultHeading.implicitHeight
@@ -1112,7 +1261,6 @@ ApplicationWindow {
                             : Math.max(46, Math.min(56, resultText.contentHeight + 24))
                         contentWidth: availableWidth
                         clip: true
-                        topPadding: 10
                         background: Rectangle {
                             radius: theme.radius
                             color: window.color
@@ -1129,7 +1277,8 @@ ApplicationWindow {
                             selectByMouse: true
                             leftPadding: 12
                             rightPadding: 12
-                            topPadding: 0
+                            topPadding: 13
+                            bottomPadding: 13
                             background: null
                         }
                     }
@@ -1153,17 +1302,23 @@ ApplicationWindow {
                         spacing: 7
 
                         Action {
+                            leftPadding: 12
+                            rightPadding: 12
                             visible: window.hasQr
                             text: qsTr("Enlarge QR code")
                             onClicked: expandedQr.open()
                         }
                         Action {
+                            leftPadding: 12
+                            rightPadding: 12
                             visible: window.hasRead || backend.network.length === 0
                             text: qsTr("Copy contents")
                             enabled: !window.working
                             onClicked: backend.copy(false)
                         }
                         Action {
+                            leftPadding: 12
+                            rightPadding: 12
                             visible: window.hasRead && backend.payload.toUpperCase().startsWith("WIFI:")
                             primary: true
                             enabled: !window.working
@@ -1171,11 +1326,15 @@ ApplicationWindow {
                             onClicked: backend.join()
                         }
                         Action {
+                            leftPadding: 12
+                            rightPadding: 12
                             visible: window.hasQr && backend.password.length > 0
                             text: window.revealPassword ? qsTr("Hide password") : qsTr("Show password")
                             onClicked: window.revealPassword = !window.revealPassword
                         }
                         Action {
+                            leftPadding: 12
+                            rightPadding: 12
                             visible: window.hasQr && backend.password.length > 0
                             text: qsTr("Copy password")
                             onClicked: backend.copy(true)
