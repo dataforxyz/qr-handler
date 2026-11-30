@@ -3,6 +3,7 @@
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QImage>
@@ -10,7 +11,12 @@
 #include <QTimer>
 #include <QUrl>
 #include <QXmlStreamReader>
+#include <cstring>
+#include <fcntl.h>
+#include <linux/videodev2.h>
 #include <signal.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
 
 namespace {
 void stopProcess(QProcess *process, int signal)
@@ -233,6 +239,32 @@ void Backend::create(const QString &type, const QVariantMap &values)
     generate(value);
 }
 
+QVariantList Backend::cameraDevices() const
+{
+    QVariantList cameras;
+    const QDir devices("/dev");
+    const auto entries = devices.entryList({"video*"}, QDir::System, QDir::Name);
+    for (const auto &entry : entries) {
+        const QString path = devices.filePath(entry);
+        const int fd = ::open(QFile::encodeName(path).constData(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd == -1)
+            continue;
+        v4l2_capability capabilities{};
+        const int result = ::ioctl(fd, VIDIOC_QUERYCAP, &capabilities);
+        ::close(fd);
+        const auto flags = capabilities.capabilities & V4L2_CAP_DEVICE_CAPS
+            ? capabilities.device_caps : capabilities.capabilities;
+        if (result != 0 || !(flags & (V4L2_CAP_VIDEO_CAPTURE | V4L2_CAP_VIDEO_CAPTURE_MPLANE)))
+            continue;
+        const QString name = QString::fromUtf8(reinterpret_cast<const char *>(capabilities.card),
+                                                strnlen(reinterpret_cast<const char *>(capabilities.card),
+                                                        sizeof capabilities.card));
+        cameras.append(QVariantMap{{"label", name.isEmpty() ? path : QString("%1 (%2)").arg(name, path)},
+                                   {"value", path}});
+    }
+    return cameras;
+}
+
 void Backend::scan(bool camera, const QString &device, const QString &exposure,
                    const QString &resolution)
 {
@@ -242,7 +274,13 @@ void Backend::scan(bool camera, const QString &device, const QString &exposure,
     message = camera ? tr("Point the camera at a QR code. Press Esc in the preview to cancel.")
                      : tr("Select the area containing the QR code.");
     cameraCanceled = false;
-    const QStringList arguments = camera ? QStringList{"_camera", device, exposure, resolution}
+    QString cameraPath = device;
+    if (camera && cameraPath.isEmpty()) {
+        const auto cameras = cameraDevices();
+        if (!cameras.isEmpty())
+            cameraPath = cameras.first().toMap().value("value").toString();
+    }
+    const QStringList arguments = camera ? QStringList{"_camera", cameraPath, exposure, resolution}
                                          : QStringList{"_screen"};
     auto *process = run(helper, arguments, {},
         [this, camera](int code, const QByteArray &output, const QString &error) {

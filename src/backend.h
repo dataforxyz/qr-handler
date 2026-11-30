@@ -20,6 +20,7 @@ public:
     explicit Backend(QObject *parent = nullptr);
     ~Backend() override;
     void retranslate();
+    Q_INVOKABLE QVariantList cameraDevices() const;
     Q_INVOKABLE void create(const QString &type, const QVariantMap &values);
     Q_INVOKABLE void scan(bool camera, const QString &device,
                           const QString &exposure = QString(),

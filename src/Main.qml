@@ -33,6 +33,7 @@ ApplicationWindow {
     readonly property bool hasRead: backend.kind.length > 0
     readonly property bool working: backend.busy || capturingScreen
     readonly property bool compact: height < 650
+    readonly property bool cameraReady: cameraDevice.currentValue !== "custom" || customCameraDevice.text.trim().length > 0
     readonly property bool dialogOpen: help.visible || expandedQr.visible || cameraSettings.visible
     readonly property bool editing: activeFocusItem instanceof TextInput || activeFocusItem instanceof TextEdit
     readonly property var tabs: [qsTr("Scan"), qsTr("Create"), qsTr("Share Wi-Fi")]
@@ -102,8 +103,9 @@ ApplicationWindow {
     }
 
     function startCamera() {
-        if (!working)
-            backend.scan(true, cameraDevice.text.trim(),
+        if (!working && cameraReady)
+            backend.scan(true, cameraDevice.currentValue === "custom"
+                         ? customCameraDevice.text.trim() : (cameraDevice.currentValue || ""),
                          cameraExposure.currentValue, cameraResolution.currentValue)
     }
 
@@ -325,6 +327,12 @@ ApplicationWindow {
         padding: 20
         modal: true
         header: null
+        onAboutToShow: {
+            const selected = cameraDevice.currentValue
+            cameraDevice.detected = backend.cameraDevices()
+            const index = cameraDevice.indexOfValue(selected)
+            cameraDevice.currentIndex = index < 0 ? 0 : index
+        }
         background: Rectangle {
             color: window.panel
             border.color: window.line
@@ -339,10 +347,27 @@ ApplicationWindow {
                 font.pixelSize: 19
                 font.weight: Font.DemiBold
             }
-            Field {
+            Caption { text: qsTr("Camera") }
+            ComboBox {
                 id: cameraDevice
+                property var detected: []
+                Layout.fillWidth: true
+                Accessible.name: qsTr("Camera")
+                textRole: "label"
+                valueRole: "value"
+                model: [{ label: qsTr("Automatic (first available)"), value: "" }]
+                    .concat(detected, [{ label: qsTr("Custom device…"), value: "custom" }])
+            }
+            Caption {
+                Layout.fillWidth: true
+                visible: cameraDevice.detected.length === 0
+                text: qsTr("No cameras detected.")
+            }
+            Field {
+                id: customCameraDevice
+                visible: cameraDevice.currentValue === "custom"
                 scrollOnFocus: false
-                placeholderText: qsTr("Camera device (defaults to /dev/video0)")
+                placeholderText: qsTr("Device path (for example, /dev/video2)")
                 Accessible.name: qsTr("Camera device")
             }
             Caption { text: qsTr("Exposure") }
@@ -387,6 +412,7 @@ ApplicationWindow {
                 Action {
                     text: qsTr("Scan with camera")
                     primary: true
+                    enabled: window.cameraReady
                     onClicked: {
                         cameraSettings.close()
                         window.startCamera()
@@ -612,7 +638,7 @@ ApplicationWindow {
                             Action {
                                 Layout.fillWidth: true
                                 text: backend.cameraRunning ? qsTr("Cancel camera scan") : qsTr("Scan with camera")
-                                enabled: !window.working || backend.cameraRunning
+                                enabled: (!window.working && window.cameraReady) || backend.cameraRunning
                                 onClicked: {
                                     if (backend.cameraRunning)
                                         backend.cancelCamera()

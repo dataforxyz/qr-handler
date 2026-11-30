@@ -40,7 +40,8 @@ to read, **Adaptive** cycles through shorter and longer exposures about every
 half second on supported V4L2 cameras. The preview keeps running, and the app
 restores the original exposure when the scan ends. **Scan → Camera settings**
 also offers fixed exposure presets and a resolution request for the next scan.
-The device defaults to `/dev/video0`. For screen capture, use a Wayland compositor that supports `grim`
+The app selects the first available camera by default. **Camera settings** lists
+detected cameras and offers **Custom device…** for a specific path. For screen capture, use a Wayland compositor that supports `grim`
 and `slurp`, such as Hyprland.
 
 Scan results stay in the window until you scan again, switch workflows, or close
