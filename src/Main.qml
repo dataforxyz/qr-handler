@@ -180,8 +180,8 @@ ApplicationWindow {
         target: backend
         function onHistoryChanged() { window.refreshHistory() }
         function onSavedWifiListed(profiles) {
-            savedWifiPicker.model = profiles
-            savedWifiPicker.currentIndex = profiles.length > 0 ? 0 : -1
+            savedWifiDialog.profiles = profiles
+            savedWifiSearch.clear()
             savedWifiDialog.open()
         }
         function onCaptureFinished() {
@@ -549,9 +549,26 @@ ApplicationWindow {
 
     Dialog {
         id: savedWifiDialog
+        property var profiles: []
+        readonly property var matches: {
+            const terms = savedWifiSearch.text.toLocaleLowerCase().trim().split(/\s+/)
+            return profiles.filter(profile => {
+                const label = profile.label.toLocaleLowerCase()
+                return terms.every(term => label.includes(term))
+            })
+        }
+        onMatchesChanged: savedWifiPicker.currentIndex = matches.length > 0 ? 0 : -1
+        onOpened: if (profiles.length > 0) savedWifiSearch.forceActiveFocus()
+        function generateSelected() {
+            const selected = matches[savedWifiPicker.currentIndex]
+            if (selected) {
+                close()
+                backend.share(selected.uuid)
+            }
+        }
         parent: Overlay.overlay
         anchors.centerIn: parent
-        width: 410
+        width: Math.min(520, window.width - 48)
         padding: 20
         modal: true
         header: null
@@ -569,18 +586,50 @@ ApplicationWindow {
                 font.pixelSize: 19
                 font.weight: Font.DemiBold
             }
-            Select {
+            Field {
+                id: savedWifiSearch
+                visible: savedWifiDialog.profiles.length > 0
+                scrollOnFocus: false
+                placeholderText: qsTr("Search saved networks")
+                Accessible.name: placeholderText
+                Keys.onDownPressed: savedWifiPicker.incrementCurrentIndex()
+                Keys.onUpPressed: savedWifiPicker.decrementCurrentIndex()
+                onAccepted: savedWifiDialog.generateSelected()
+            }
+            ListView {
                 id: savedWifiPicker
                 Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(contentHeight, 256)
                 Accessible.name: qsTr("Saved Wi-Fi networks")
                 visible: count > 0
-                textRole: "label"
-                valueRole: "uuid"
+                clip: true
+                spacing: 4
+                model: savedWifiDialog.matches
+                ScrollBar.vertical: ScrollBar {}
+                delegate: Action {
+                    id: networkRow
+                    required property int index
+                    required property var modelData
+                    width: savedWifiPicker.width - (savedWifiPicker.contentHeight > savedWifiPicker.height ? 12 : 0)
+                    implicitHeight: 38
+                    text: modelData.label
+                    primary: ListView.isCurrentItem
+                    contentItem: Text {
+                        text: networkRow.text
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        color: networkRow.primary ? theme.background : theme.foreground
+                        font: networkRow.font
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    onClicked: savedWifiPicker.currentIndex = index
+                }
             }
             Caption {
                 visible: savedWifiPicker.count === 0
                 Layout.fillWidth: true
-                text: qsTr("No other saved Wi-Fi networks.")
+                text: savedWifiDialog.profiles.length === 0
+                      ? qsTr("No other saved Wi-Fi networks.") : qsTr("No matching networks.")
             }
             RowLayout {
                 Layout.fillWidth: true
@@ -594,10 +643,7 @@ ApplicationWindow {
                     enabled: savedWifiPicker.currentIndex >= 0
                     primary: true
                     text: qsTr("Generate QR code")
-                    onClicked: {
-                        savedWifiDialog.close()
-                        backend.share(savedWifiPicker.currentValue)
-                    }
+                    onClicked: savedWifiDialog.generateSelected()
                 }
             }
         }

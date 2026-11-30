@@ -31,7 +31,7 @@ run `qr-handler`.
 | --- | --- |
 | **Scan** | Select a screen region or use the camera. Inspect and copy the decoded contents. For a Wi-Fi code, choose **Join Wi-Fi** to connect. |
 | **Create** | Make codes for links, text, Wi-Fi, email, phone, SMS, or contacts. The code appears as soon as you choose **Generate QR code**. |
-| **Share Wi-Fi** | Generate a code for the current network or another saved NetworkManager Wi-Fi profile. Show or copy its password on demand, or enter network details manually. |
+| **Share Wi-Fi** | Generate a code for the current network or search saved NetworkManager Wi-Fi profiles. Show or copy its password on demand, or enter network details manually. |
 
 Recent Scan and Create results appear beside the result or preview when space
 allows. Select an item to reopen it. **History** opens the full list of up to

@@ -556,19 +556,45 @@ window_share() {
 }
 
 window_saved_wifi() {
-  local profiles active uuid type ssid name
+  local profiles active uuid type ssid name details key value start
+  local -a ids=() query=()
+  local -A names=() active_ids=() ssids=()
   command -v nmcli >/dev/null || { printf '%s\n' "Install NetworkManager to share Wi-Fi." >&2; return 1; }
-  profiles=$(LC_ALL=C nmcli -t -f UUID,TYPE connection show 2>/dev/null) || return 1
+  profiles=$(LC_ALL=C nmcli -t --escape no -f UUID,TYPE,NAME connection show --order name 2>/dev/null) || return 1
   active=$(LC_ALL=C nmcli -t -f UUID connection show --active 2>/dev/null) || return 1
-  while IFS=: read -r uuid type; do
+  while IFS= read -r uuid; do
+    [[ -n $uuid ]] && active_ids["$uuid"]=1
+  done <<<"$active"
+  while IFS=: read -r uuid type name; do
     [[ $type == 802-11-wireless || $type == wifi ]] || continue
-    [[ -n $uuid && $'\n'$active$'\n' != *$'\n'"$uuid"$'\n'* ]] || continue
-    ssid=$(nmcli --escape no --get-values 802-11-wireless.ssid connection show uuid "$uuid" 2>/dev/null) || continue
-    [[ -n $ssid ]] || continue
-    name=$(nmcli --escape no --get-values connection.id connection show uuid "$uuid" 2>/dev/null)
+    [[ -n $uuid && -z ${active_ids[$uuid]:-} ]] || continue
+    ids+=("$uuid")
+    names["$uuid"]=$name
+  done <<<"$profiles"
+
+  # A bounded batch avoids a process per profile and keeps arguments within OS limits.
+  for ((start = 0; start < ${#ids[@]}; start += 256)); do
+    query=()
+    for uuid in "${ids[@]:start:256}"; do
+      query+=(uuid "$uuid")
+    done
+    details=$(LC_ALL=C nmcli -t --escape no -f connection.uuid,802-11-wireless.ssid +      connection show "${query[@]}" 2>/dev/null)
+    uuid=""
+    while IFS=: read -r key value; do
+      case $key in
+        connection.uuid) uuid=$value ;;
+        802-11-wireless.ssid)
+          [[ -n $uuid && -n $value && $value != -- ]] && ssids["$uuid"]=$value
+          ;;
+      esac
+    done <<<"$details"
+  done
+  for uuid in "${ids[@]}"; do
+    name=${names[$uuid]}
+    ssid=${ssids[$uuid]:-$name}
     [[ -n $name && $name != "$ssid" ]] && ssid="$ssid ($name)"
     printf '%s\0' "$uuid" "$ssid"
-  done <<<"$profiles"
+  done
 }
 
 window_join() {

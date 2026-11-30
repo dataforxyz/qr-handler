@@ -21,8 +21,16 @@ if name=='nmcli':
  if 'status' in args:
   if os.environ.get('LC_ALL') != 'C': sys.exit(5)
   print('enp0:ethernet:connected\\nwlp2:wifi:disconnected\\nwlp3:wifi:connected\\nwg0:wireguard:connected (externally)')
- elif 'UUID,TYPE' in args:
-  print('test-profile-uuid:802-11-wireless\\nsaved-wifi:802-11-wireless\\nwired:802-3-ethernet')
+ elif 'UUID,TYPE,NAME' in args:
+  if os.environ.get('NM_LARGE_LIST'):
+   print('\\n'.join(f'profile-{i}:802-11-wireless:Saved {i}' for i in range(1000)))
+  else:
+   print('test-profile-uuid:802-11-wireless:Current\\nsaved-wifi:802-11-wireless:Saved profile\\nwired:802-3-ethernet:Wired')
+ elif 'connection.uuid,802-11-wireless.ssid' in args:
+  for idx, arg in enumerate(args):
+   if arg == 'uuid':
+    print('connection.uuid:' + args[idx + 1])
+    print('802-11-wireless.ssid:Coffee; Room:5G\\n')
  elif '--active' in args:
   print('test-profile-uuid')
  elif '--get-values' in args:
@@ -94,6 +102,9 @@ with tempfile.TemporaryDirectory(prefix='desktop-sweep-') as directory:
     calls = shell('window_saved_wifi > "$AUDIT_OUTPUT"')
     assert output.read_bytes().split(b'\0') == [b'saved-wifi', b'Coffee; Room:5G (Saved profile)', b'']
     assert all('--show-secrets' not in c for c in calls)
+    calls = shell('window_saved_wifi > "$AUDIT_OUTPUT"', NM_LARGE_LIST='1')
+    assert len(output.read_bytes().split(b'\0')) == 2001
+    assert len(calls) == 6, calls
     calls = shell('window_share saved-wifi > "$AUDIT_OUTPUT"', NM_HIDDEN='yes')
     assert output.read_bytes().split(b'\0')[2] == (expected[:-1] + 'H:true;').encode()
     assert all(c[-1] == 'saved-wifi' for c in calls)
