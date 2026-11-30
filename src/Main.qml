@@ -34,6 +34,8 @@ ApplicationWindow {
     property var recentHistory: []
     readonly property var earlierHistory: recentHistory.filter(value => value !== backend.payload)
     readonly property int historyLimit: Math.max(0, Math.floor((resultColumn.historyRoom - 42) / 42))
+    readonly property int formHistoryLimit: Math.max(0, Math.floor(
+        (editor.availableHeight - createFields.implicitHeight - editorContents.spacing - 42) / 42))
     readonly property bool inlineHistory: page !== 2 && historyLimit > 0 &&
         (earlierHistory.length > 0 || (!hasRead && !hasQr && recentHistory.length === 0))
     readonly property bool working: backend.busy || capturingScreen
@@ -301,21 +303,32 @@ ApplicationWindow {
         enabled: !window.working
         font.pixelSize: 13
         font.weight: Font.Normal
+        implicitHeight: 36
         leftPadding: 12
         rightPadding: 12
         background: Rectangle {
-            color: entry.hovered || entry.activeFocus ? window.accentWash : "transparent"
+            color: entry.hovered || entry.activeFocus ? window.accentWash : window.color
             border.color: entry.activeFocus ? theme.accent : window.line
             border.width: entry.activeFocus || entry.hovered ? 1 : 0
             radius: theme.radius
         }
-        contentItem: Text {
-            text: entry.text
-            textFormat: Text.PlainText
-            color: entry.enabled ? theme.foreground : window.muted
-            font: entry.font
-            elide: Text.ElideRight
-            verticalAlignment: Text.AlignVCenter
+        contentItem: RowLayout {
+            spacing: 8
+            Text {
+                Layout.fillWidth: true
+                text: entry.text
+                textFormat: Text.PlainText
+                color: entry.enabled ? theme.foreground : window.muted
+                font: entry.font
+                elide: Text.ElideRight
+                verticalAlignment: Text.AlignVCenter
+            }
+            Text {
+                text: Qt.application.layoutDirection === Qt.RightToLeft ? "‹" : "›"
+                color: window.muted
+                font.pixelSize: 18
+                Accessible.ignored: true
+            }
         }
     }
 
@@ -367,6 +380,58 @@ ApplicationWindow {
         }
     }
 
+    component InlineHistory: ColumnLayout {
+        required property int limit
+        Layout.fillWidth: true
+        spacing: 6
+
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.topMargin: 3
+            Layout.bottomMargin: 3
+            implicitHeight: 1
+            color: window.line
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.minimumHeight: 30
+            Label {
+                Layout.fillWidth: true
+                text: window.page === 0 ? qsTr("Scan history") : qsTr("Create history")
+                elide: Text.ElideRight
+                color: theme.foreground
+                font.pixelSize: 14
+                font.weight: Font.DemiBold
+            }
+            Action {
+                visible: window.earlierHistory.length > limit
+                implicitHeight: 30
+                leftPadding: 10
+                rightPadding: 10
+                font.pixelSize: 13
+                font.weight: Font.Medium
+                enabled: !window.working
+                text: qsTr("View all")
+                onClicked: historyDialog.open()
+            }
+
+        }
+        Repeater {
+            model: window.earlierHistory.slice(0, limit)
+            delegate: HistoryEntry {
+                required property string modelData
+                Layout.fillWidth: true
+                implicitHeight: 36
+                value: modelData
+                onClicked: window.openRecent(modelData)
+            }
+        }
+        Caption {
+            visible: window.recentHistory.length === 0
+            text: qsTr("No history yet.")
+        }
+    }
+
     Dialog {
         id: historyDialog
         property bool scans: true
@@ -377,6 +442,7 @@ ApplicationWindow {
         padding: 20
         modal: true
         header: null
+        onOpened: historyClose.forceActiveFocus()
         onAboutToShow: {
             scans = window.page === 0
             entries = backend.history(scans)
@@ -430,6 +496,7 @@ ApplicationWindow {
                 }
                 Item { Layout.fillWidth: true }
                 Action {
+                    id: historyClose
                     text: qsTr("Close")
                     onClicked: historyDialog.close()
                 }
@@ -840,6 +907,7 @@ ApplicationWindow {
                         }
 
                         ColumnLayout {
+                            id: createFields
                             visible: window.page === 1
                             Layout.fillWidth: true
                             spacing: 8
@@ -902,6 +970,12 @@ ApplicationWindow {
                                 enabled: !window.working
                                 text: qsTr("Hidden network")
                             }
+                        }
+
+                        InlineHistory {
+                            visible: window.page === 1 && window.hasQr && !window.inlineHistory &&
+                                     window.earlierHistory.length > 0 && limit > 0
+                            limit: window.formHistoryLimit
                         }
 
                         ColumnLayout {
@@ -967,9 +1041,11 @@ ApplicationWindow {
                     // Reserve space for the preview and its controls before showing history.
                     readonly property real historyRoom: height - resultHeading.implicitHeight
                         - (emptyResultBox.visible ? emptyResult.implicitHeight + spacing : 0)
-                        - (window.hasQr ? 178 + spacing : 0)
+                        - (window.hasQr ? 220 + spacing : 0)
                         - (resultKind.visible ? resultKind.implicitHeight + spacing : 0)
-                        - (resultScroll.visible ? resultScroll.Layout.preferredHeight + spacing : 0)
+                        - (resultScroll.visible ? (window.hasRead
+                            ? Math.min(height, resultScroll.Layout.maximumHeight)
+                            : resultScroll.Layout.preferredHeight) + spacing : 0)
                         - (passwordCaption.visible ? passwordCaption.implicitHeight + spacing : 0)
                         - (resultActions.visible ? resultActions.implicitHeight + spacing : 0) - spacing
 
@@ -1102,59 +1178,13 @@ ApplicationWindow {
                         }
                     }
 
-                    ColumnLayout {
+                    InlineHistory {
                         visible: window.inlineHistory
-                        Layout.fillWidth: true
-                        spacing: 6
-
-                        Rectangle {
-                            Layout.fillWidth: true
-                            Layout.topMargin: 3
-                            Layout.bottomMargin: 3
-                            implicitHeight: 1
-                            color: window.line
-                        }
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Layout.minimumHeight: 30
-                            Label {
-                                Layout.fillWidth: true
-                                text: window.page === 0 ? qsTr("Scan history") : qsTr("Create history")
-                                elide: Text.ElideRight
-                                color: theme.foreground
-                                font.pixelSize: 14
-                                font.weight: Font.DemiBold
-                            }
-                            Action {
-                                visible: window.earlierHistory.length > window.historyLimit
-                                implicitHeight: 30
-                                leftPadding: 10
-                                rightPadding: 10
-                                font.pixelSize: 13
-                                font.weight: Font.Medium
-                                enabled: !window.working
-                                text: qsTr("View all")
-                                onClicked: historyDialog.open()
-                            }
-
-                        }
-                        Repeater {
-                            model: window.earlierHistory.slice(0, window.historyLimit)
-                            delegate: HistoryEntry {
-                                required property string modelData
-                                Layout.fillWidth: true
-                                implicitHeight: 36
-                                value: modelData
-                                onClicked: window.openRecent(modelData)
-                            }
-                        }
-                        Caption {
-                            visible: window.recentHistory.length === 0
-                            text: qsTr("No history yet.")
-                        }
+                        limit: window.historyLimit
                     }
                     Item {
-                        visible: window.inlineHistory && !window.hasQr
+                        visible: window.inlineHistory && !window.hasQr &&
+                                 (!window.hasRead || resultScroll.Layout.maximumHeight <= resultScroll.Layout.preferredHeight)
                         Layout.fillHeight: true
                     }
                 }
