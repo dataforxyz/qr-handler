@@ -33,8 +33,9 @@ run `qr-handler`.
 | **Create** | Make codes for links, text, Wi-Fi, email, phone, SMS, or contacts. The code appears as soon as you choose **Generate QR code**. |
 | **Share Wi-Fi** | Generate a code for the current network or another saved NetworkManager Wi-Fi profile. Show or copy its password on demand, or enter network details manually. |
 
-**History** keeps up to 50 recent results each for Scan and Create. Select a
-result to reopen it, or use **Clear history** to clear that list. History is
+Recent Scan and Create results appear beside the result or preview when space
+allows. Select an item to reopen it. **History** opens the full list of up to
+50 results and offers **Clear history** for the current tab. History is
 stored locally. Wi-Fi and authenticator QR payloads are excluded.
 
 Choose **Enlarge QR code** if a dense QR is difficult to scan.

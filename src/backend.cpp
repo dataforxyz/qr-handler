@@ -219,11 +219,14 @@ void Backend::remember(bool scans, const QString &value)
         return;
     if (!updateHistory(scans, value))
         message = tr("Could not save history.");
+    else
+        emit historyChanged();
 }
 
 void Backend::clearHistory(bool scans)
 {
     message = updateHistory(scans, {}) ? QString() : tr("Could not clear history.");
+    emit historyChanged();
     emit changed();
 }
 

@@ -40,6 +40,7 @@ signals:
     void changed();
     void manualRequested(const QString &ssid, bool hidden);
     void savedWifiListed(const QVariantList &profiles);
+    void historyChanged();
     void captureFinished();
 
 private:

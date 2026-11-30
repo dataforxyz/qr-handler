@@ -121,9 +121,11 @@
   "This QR code contains binary data.": "Este código QR contiene datos binarios.",
   "Two-factor authentication": "Autenticación de dos factores",
   "Unsupported Wi-Fi QR security": "El tipo de seguridad de este código QR no es compatible.",
+  "View all": "Ver todo",
   "Web link": "Enlace web",
   "Website (optional)": "Sitio web (opcional)",
   "Website URL": "URL del sitio web",
+  "Whitespace": "Espacios en blanco",
   "Wi-Fi network": "Red Wi-Fi",
   "Your QR code will appear here.": "Aquí aparecerá el código QR."
 }

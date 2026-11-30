@@ -31,6 +31,11 @@ ApplicationWindow {
     readonly property color accentWash: blend(theme.accent, 0.14)
     readonly property bool hasQr: backend.qrImage.length > 0
     readonly property bool hasRead: backend.kind.length > 0
+    property var recentHistory: []
+    readonly property var earlierHistory: recentHistory.filter(value => value !== backend.payload)
+    readonly property int historyLimit: Math.max(0, Math.floor((resultColumn.historyRoom - 42) / 42))
+    readonly property bool inlineHistory: page !== 2 && historyLimit > 0 &&
+        (earlierHistory.length > 0 || (!hasRead && !hasQr && recentHistory.length === 0))
     readonly property bool working: backend.busy || capturingScreen
     readonly property bool compact: height < 650
     readonly property bool cameraReady: cameraDevice.currentValue !== "custom" || customCameraDevice.text.trim().length > 0
@@ -52,6 +57,18 @@ ApplicationWindow {
           fourth: qsTr("Organization (optional)"), fifth: qsTr("Website (optional)") }
     ]
     readonly property var form: types[selectedType]
+
+    function refreshHistory() {
+        recentHistory = page === 2 ? [] : backend.history(page === 0)
+    }
+
+    function openRecent(value) {
+        revealPassword = false
+        backend.openHistory(page === 0, value)
+    }
+
+    Component.onCompleted: refreshHistory()
+    onPageChanged: refreshHistory()
 
     function blend(tint, amount) {
         const base = theme.background
@@ -150,6 +167,7 @@ ApplicationWindow {
 
     Connections {
         target: backend
+        function onHistoryChanged() { window.refreshHistory() }
         function onSavedWifiListed(profiles) {
             savedWifiPicker.model = profiles
             savedWifiPicker.currentIndex = profiles.length > 0 ? 0 : -1
@@ -276,6 +294,31 @@ ApplicationWindow {
         onAccepted: if (window.page === 1) window.generate()
     }
 
+    component HistoryEntry: Action {
+        id: entry
+        required property string value
+        text: value.replace(/\s+/g, " ").trim() || qsTr("Whitespace")
+        enabled: !window.working
+        font.pixelSize: 13
+        font.weight: Font.Normal
+        leftPadding: 12
+        rightPadding: 12
+        background: Rectangle {
+            color: entry.hovered || entry.activeFocus ? window.accentWash : "transparent"
+            border.color: entry.activeFocus ? theme.accent : window.line
+            border.width: entry.activeFocus || entry.hovered ? 1 : 0
+            radius: theme.radius
+        }
+        contentItem: Text {
+            text: entry.text
+            textFormat: Text.PlainText
+            color: entry.enabled ? theme.foreground : window.muted
+            font: entry.font
+            elide: Text.ElideRight
+            verticalAlignment: Text.AlignVCenter
+        }
+    }
+
     component QrPreview: Image {
         property real availableSide
         readonly property int modules: sourceSize.width / 8
@@ -361,22 +404,13 @@ ApplicationWindow {
                 spacing: 6
                 model: historyDialog.entries
                 ScrollBar.vertical: ScrollBar {}
-                delegate: Action {
-                    id: entry
+                delegate: HistoryEntry {
                     required property string modelData
-                    width: historyList.width - 12
-                    text: modelData.replace(/\s+/g, " ").trim()
-                    contentItem: Text {
-                        text: entry.text
-                        textFormat: Text.PlainText
-                        color: theme.foreground
-                        font: entry.font
-                        elide: Text.ElideRight
-                        verticalAlignment: Text.AlignVCenter
-                    }
+                    width: historyList.width - (historyList.contentHeight > historyList.height ? 12 : 0)
+                    value: modelData
                     onClicked: {
                         historyDialog.close()
-                        backend.openHistory(historyDialog.scans, modelData)
+                        window.openRecent(modelData)
                     }
                 }
             }
@@ -926,11 +960,21 @@ ApplicationWindow {
                 radius: theme.radius
 
                 ColumnLayout {
+                    id: resultColumn
                     anchors.fill: parent
-                    anchors.margins: 24
+                    anchors.margins: window.compact ? 18 : 24
                     spacing: 12
+                    // Reserve space for the preview and its controls before showing history.
+                    readonly property real historyRoom: height - resultHeading.implicitHeight
+                        - (emptyResultBox.visible ? emptyResult.implicitHeight + spacing : 0)
+                        - (window.hasQr ? 178 + spacing : 0)
+                        - (resultKind.visible ? resultKind.implicitHeight + spacing : 0)
+                        - (resultScroll.visible ? resultScroll.Layout.preferredHeight + spacing : 0)
+                        - (passwordCaption.visible ? passwordCaption.implicitHeight + spacing : 0)
+                        - (resultActions.visible ? resultActions.implicitHeight + spacing : 0) - spacing
 
                     Label {
+                        id: resultHeading
                         Layout.fillWidth: true
                         text: window.page === 0 ? qsTr("Scan result") : qsTr("QR preview")
                         font.pixelSize: 17
@@ -939,13 +983,16 @@ ApplicationWindow {
                     }
 
                     Item {
+                        id: emptyResultBox
                         Layout.fillWidth: true
-                        Layout.fillHeight: true
+                        Layout.fillHeight: !window.inlineHistory
+                        Layout.preferredHeight: emptyResult.implicitHeight
                         visible: !window.hasQr && !window.hasRead
                         Caption {
-                            anchors.centerIn: parent
-                            width: parent.width - 20
-                            horizontalAlignment: Text.AlignHCenter
+                            id: emptyResult
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: parent.width
+                            horizontalAlignment: window.inlineHistory ? Text.AlignLeft : Text.AlignHCenter
                             text: window.page === 0 ? qsTr("Scanned contents will appear here.") :
                                   qsTr("Your QR code will appear here.")
                         }
@@ -962,6 +1009,7 @@ ApplicationWindow {
                     }
 
                     Label {
+                        id: resultKind
                         visible: window.hasRead || (window.hasQr && backend.network.length > 0)
                         Layout.fillWidth: true
                         text: window.hasRead ? backend.kind : backend.network
@@ -973,10 +1021,15 @@ ApplicationWindow {
                     }
 
                     ScrollView {
+                        id: resultScroll
                         visible: window.hasRead || (window.hasQr && backend.network.length === 0)
                         Layout.fillWidth: true
                         Layout.fillHeight: window.hasRead
-                        Layout.preferredHeight: window.hasRead ? 160 : 56
+                        Layout.minimumHeight: 46
+                        Layout.maximumHeight: window.hasRead ? Math.max(46, resultText.contentHeight + 24)
+                                                              : Layout.preferredHeight
+                        Layout.preferredHeight: Math.max(46, Math.min(window.hasQr ? 56 : (window.compact ? 66 : 112),
+                                                                       resultText.contentHeight + 24))
                         contentWidth: availableWidth
                         clip: true
                         topPadding: 10
@@ -986,6 +1039,7 @@ ApplicationWindow {
                             border.color: window.line
                         }
                         TextArea {
+                            id: resultText
                             readOnly: true
                             text: visible ? backend.payload : ""
                             textFormat: TextEdit.PlainText
@@ -1001,6 +1055,7 @@ ApplicationWindow {
                     }
 
                     Caption {
+                        id: passwordCaption
                         Layout.fillWidth: true
                         visible: window.hasQr && backend.network.length > 0
                         text: backend.password.length === 0 ? qsTr("Open network") :
@@ -1011,6 +1066,7 @@ ApplicationWindow {
                     }
 
                     Flow {
+                        id: resultActions
                         visible: window.hasQr || window.hasRead
                         Layout.fillWidth: true
                         Layout.preferredHeight: implicitHeight
@@ -1044,6 +1100,62 @@ ApplicationWindow {
                             text: qsTr("Copy password")
                             onClicked: backend.copy(true)
                         }
+                    }
+
+                    ColumnLayout {
+                        visible: window.inlineHistory
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.topMargin: 3
+                            Layout.bottomMargin: 3
+                            implicitHeight: 1
+                            color: window.line
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Layout.minimumHeight: 30
+                            Label {
+                                Layout.fillWidth: true
+                                text: window.page === 0 ? qsTr("Scan history") : qsTr("Create history")
+                                elide: Text.ElideRight
+                                color: theme.foreground
+                                font.pixelSize: 14
+                                font.weight: Font.DemiBold
+                            }
+                            Action {
+                                visible: window.earlierHistory.length > window.historyLimit
+                                implicitHeight: 30
+                                leftPadding: 10
+                                rightPadding: 10
+                                font.pixelSize: 13
+                                font.weight: Font.Medium
+                                enabled: !window.working
+                                text: qsTr("View all")
+                                onClicked: historyDialog.open()
+                            }
+
+                        }
+                        Repeater {
+                            model: window.earlierHistory.slice(0, window.historyLimit)
+                            delegate: HistoryEntry {
+                                required property string modelData
+                                Layout.fillWidth: true
+                                implicitHeight: 36
+                                value: modelData
+                                onClicked: window.openRecent(modelData)
+                            }
+                        }
+                        Caption {
+                            visible: window.recentHistory.length === 0
+                            text: qsTr("No history yet.")
+                        }
+                    }
+                    Item {
+                        visible: window.inlineHistory && !window.hasQr
+                        Layout.fillHeight: true
                     }
                 }
             }
