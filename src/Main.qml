@@ -34,7 +34,7 @@ ApplicationWindow {
     readonly property bool working: backend.busy || capturingScreen
     readonly property bool compact: height < 650
     readonly property bool cameraReady: cameraDevice.currentValue !== "custom" || customCameraDevice.text.trim().length > 0
-    readonly property bool dialogOpen: help.visible || expandedQr.visible || cameraSettings.visible || savedWifiDialog.visible
+    readonly property bool dialogOpen: help.visible || expandedQr.visible || cameraSettings.visible || savedWifiDialog.visible || historyDialog.visible
     readonly property bool editing: activeFocusItem instanceof TextInput || activeFocusItem instanceof TextEdit
     readonly property var tabs: [qsTr("Scan"), qsTr("Create"), qsTr("Share Wi-Fi")]
     readonly property var types: [
@@ -325,6 +325,85 @@ ApplicationWindow {
     }
 
     Dialog {
+        id: historyDialog
+        property bool scans: true
+        property var entries: []
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: 490
+        padding: 20
+        modal: true
+        header: null
+        onAboutToShow: {
+            scans = window.page === 0
+            entries = backend.history(scans)
+        }
+        background: Rectangle {
+            color: window.panel
+            border.color: window.line
+            radius: theme.radius
+        }
+        Overlay.modal: Rectangle { color: "#99000000" }
+        contentItem: ColumnLayout {
+            spacing: 12
+            Label {
+                text: historyDialog.scans ? qsTr("Scan history") : qsTr("Create history")
+                color: theme.foreground
+                font.pixelSize: 19
+                font.weight: Font.DemiBold
+            }
+            ListView {
+                id: historyList
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(contentHeight, 275)
+                visible: count > 0
+                clip: true
+                spacing: 6
+                model: historyDialog.entries
+                ScrollBar.vertical: ScrollBar {}
+                delegate: Action {
+                    id: entry
+                    required property string modelData
+                    width: historyList.width - 12
+                    text: modelData.replace(/\s+/g, " ").trim()
+                    contentItem: Text {
+                        text: entry.text
+                        textFormat: Text.PlainText
+                        color: theme.foreground
+                        font: entry.font
+                        elide: Text.ElideRight
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    onClicked: {
+                        historyDialog.close()
+                        backend.openHistory(historyDialog.scans, modelData)
+                    }
+                }
+            }
+            Caption {
+                visible: historyList.count === 0
+                text: qsTr("No history yet.")
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Action {
+                    text: qsTr("Clear history")
+                    enabled: historyList.count > 0
+                    onClicked: {
+                        backend.clearHistory(historyDialog.scans)
+                        historyDialog.entries = backend.history(historyDialog.scans)
+                    }
+                }
+                Item { Layout.fillWidth: true }
+                Action {
+                    text: qsTr("Close")
+                    onClicked: historyDialog.close()
+                }
+            }
+        }
+    }
+
+    Dialog {
         id: savedWifiDialog
         parent: Overlay.overlay
         anchors.centerIn: parent
@@ -573,6 +652,12 @@ ApplicationWindow {
                 font.weight: Font.DemiBold
                 color: theme.foreground
             }
+            Action {
+                text: qsTr("History")
+                visible: window.page !== 2
+                enabled: !window.working
+                onClicked: historyDialog.open()
+            }
             Action { text: qsTr("Shortcuts"); onClicked: help.open() }
         }
 
@@ -712,6 +797,11 @@ ApplicationWindow {
                                 text: qsTr("Camera settings")
                                 enabled: !window.working
                                 onClicked: cameraSettings.open()
+                            }
+                            Caption {
+                                visible: cameraExposure.currentValue === "adaptive"
+                                Layout.fillWidth: true
+                                text: qsTr("On supported cameras, exposure changes about every half second. Hold the code steady for a second or two.")
                             }
                         }
 

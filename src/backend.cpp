@@ -7,7 +7,13 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLockFile>
 #include <QRegularExpression>
+#include <QSaveFile>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QUrl>
 #include <QXmlStreamReader>
@@ -89,6 +95,8 @@ Backend::Backend(QObject *parent) : QObject(parent)
     helper = bin.absoluteFilePath("../lib/qr-handler/legacy");
     if (!QFileInfo::exists(helper))
         helper = bin.absoluteFilePath("../qr-handler");
+    historyPath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/history.json";
+
 }
 
 Backend::~Backend()
@@ -155,11 +163,89 @@ void Backend::clear()
     emit changed();
 }
 
-void Backend::generate(const QString &value)
+QJsonObject Backend::readHistory() const
+{
+    QFile file(historyPath);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    return QJsonDocument::fromJson(file.readAll()).object();
+}
+
+QStringList Backend::history(bool scans) const
+{
+    const auto values = readHistory().value(scans ? "scanned" : "created").toArray();
+    QStringList items;
+    for (const auto &value : values)
+        items.append(value.toString());
+    return items;
+}
+
+bool Backend::updateHistory(bool scans, const QString &value)
+{
+    if (!QDir().mkpath(QFileInfo(historyPath).absolutePath()))
+        return false;
+    QLockFile lock(historyPath + ".lock");
+    if (!lock.tryLock(100))
+        return false;
+
+    auto history = readHistory();
+    const auto key = scans ? "scanned" : "created";
+    QJsonArray items;
+    if (!value.isEmpty()) {
+        items.append(value);
+        const auto previous = history.value(key).toArray();
+        for (const auto &entry : previous) {
+            if (items.size() == 50)
+                break;
+            if (entry.toString() != value)
+                items.append(entry);
+        }
+    }
+    history.insert(key, items);
+
+    QSaveFile file(historyPath);
+    if (!file.open(QIODevice::WriteOnly) ||
+        !file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner))
+        return false;
+    const QByteArray data = QJsonDocument(history).toJson(QJsonDocument::Compact);
+    return file.write(data) == data.size() && file.commit();
+}
+
+void Backend::remember(bool scans, const QString &value)
+{
+    if (value.startsWith("WIFI:", Qt::CaseInsensitive) ||
+        value.startsWith("OTPAUTH:", Qt::CaseInsensitive) ||
+        value.startsWith("OTPAUTH-MIGRATION:", Qt::CaseInsensitive))
+        return;
+    if (!updateHistory(scans, value))
+        message = tr("Could not save history.");
+}
+
+void Backend::clearHistory(bool scans)
+{
+    message = updateHistory(scans, {}) ? QString() : tr("Could not clear history.");
+    emit changed();
+}
+
+void Backend::openHistory(bool scans, const QString &value)
+{
+    if (busy || value.isEmpty() || !history(scans).contains(value))
+        return;
+    clear();
+    if (scans) {
+        payload = value;
+        classify();
+        emit changed();
+    } else {
+        generate(value);
+    }
+}
+
+void Backend::generate(const QString &value, bool record)
 {
     message = tr("Creating QR code…");
     run("qrencode", {"-o", "-", "-s", "8", "-m", "4", "-8"}, value.toUtf8(),
-        [this, value](int code, const QByteArray &output, const QString &error) {
+        [this, value, record](int code, const QByteArray &output, const QString &error) {
             if (code != 0 || QImage::fromData(output, "PNG").isNull()) {
                 finish(code == -1 && !error.isEmpty() ? error :
                     tr("Could not create a QR code. Try a shorter value."));
@@ -167,7 +253,10 @@ void Backend::generate(const QString &value)
             }
             payload = value;
             qrImage = "data:image/png;base64," + QString::fromLatin1(output.toBase64());
-            finish({});
+            message.clear();
+            if (record)
+                remember(false, value);
+            finish(message);
         });
 }
 
@@ -236,7 +325,7 @@ void Backend::create(const QString &type, const QVariantMap &values)
         }
         value += "\r\nEND:VCARD";
     }
-    generate(value);
+    generate(value, true);
 }
 
 QVariantList Backend::cameraDevices() const
@@ -327,7 +416,9 @@ void Backend::scan(bool camera, const QString &device, const QString &exposure,
             if (!decoded.isEmpty()) {
                 payload = decoded;
                 classify();
-                finish(problem);
+                message = problem;
+                remember(true, decoded);
+                finish(message);
             } else {
                 if (problem.isEmpty()) {
                     problem = camera && code != 0

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QJsonObject>
 #include <QProcess>
 #include <QVariantMap>
 #include <functional>
@@ -31,6 +32,9 @@ public:
     Q_INVOKABLE void join();
     Q_INVOKABLE void copy(bool secret = false);
     Q_INVOKABLE void clear();
+    Q_INVOKABLE QStringList history(bool scans) const;
+    Q_INVOKABLE void clearHistory(bool scans);
+    Q_INVOKABLE void openHistory(bool scans, const QString &value);
 
 signals:
     void changed();
@@ -42,11 +46,15 @@ private:
     using Completion = std::function<void(int, const QByteArray &, const QString &)>;
     QProcess *run(const QString &program, const QStringList &arguments,
                   const QByteArray &input, Completion complete);
-    void generate(const QString &text);
+    void generate(const QString &text, bool record = false);
+    void remember(bool scans, const QString &value);
+    QJsonObject readHistory() const;
+    bool updateHistory(bool scans, const QString &value);
     void finish(const QString &status);
     void classify();
     bool cameraRunning() const { return cameraProcess != nullptr; }
     QString helper;
+    QString historyPath;
     QProcess *activeProcess = nullptr;
     QProcess *cameraProcess = nullptr;
     bool cameraCanceled = false;
