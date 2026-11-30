@@ -34,7 +34,7 @@ ApplicationWindow {
     readonly property bool working: backend.busy || capturingScreen
     readonly property bool compact: height < 650
     readonly property bool cameraReady: cameraDevice.currentValue !== "custom" || customCameraDevice.text.trim().length > 0
-    readonly property bool dialogOpen: help.visible || expandedQr.visible || cameraSettings.visible
+    readonly property bool dialogOpen: help.visible || expandedQr.visible || cameraSettings.visible || savedWifiDialog.visible
     readonly property bool editing: activeFocusItem instanceof TextInput || activeFocusItem instanceof TextEdit
     readonly property var tabs: [qsTr("Scan"), qsTr("Create"), qsTr("Share Wi-Fi")]
     readonly property var types: [
@@ -150,6 +150,11 @@ ApplicationWindow {
 
     Connections {
         target: backend
+        function onSavedWifiListed(profiles) {
+            savedWifiPicker.model = profiles
+            savedWifiPicker.currentIndex = profiles.length > 0 ? 0 : -1
+            savedWifiDialog.open()
+        }
         function onCaptureFinished() {
             if (window.capturingScreen)
                 window.restoreWindow()
@@ -315,6 +320,62 @@ ApplicationWindow {
                 Layout.alignment: Qt.AlignHCenter
                 text: qsTr("Close")
                 onClicked: expandedQr.close()
+            }
+        }
+    }
+
+    Dialog {
+        id: savedWifiDialog
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: 410
+        padding: 20
+        modal: true
+        header: null
+        background: Rectangle {
+            color: window.panel
+            border.color: window.line
+            radius: theme.radius
+        }
+        Overlay.modal: Rectangle { color: "#99000000" }
+        contentItem: ColumnLayout {
+            spacing: 12
+            Label {
+                text: qsTr("Saved Wi-Fi networks")
+                color: theme.foreground
+                font.pixelSize: 19
+                font.weight: Font.DemiBold
+            }
+            ComboBox {
+                id: savedWifiPicker
+                Layout.fillWidth: true
+                Accessible.name: qsTr("Saved Wi-Fi networks")
+                visible: count > 0
+                textRole: "label"
+                valueRole: "uuid"
+            }
+            Caption {
+                visible: savedWifiPicker.count === 0
+                Layout.fillWidth: true
+                text: qsTr("No other saved Wi-Fi networks.")
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                Action {
+                    text: qsTr("Close")
+                    onClicked: savedWifiDialog.close()
+                }
+                Action {
+                    visible: savedWifiPicker.count > 0
+                    enabled: savedWifiPicker.currentIndex >= 0
+                    primary: true
+                    text: qsTr("Generate QR code")
+                    onClicked: {
+                        savedWifiDialog.close()
+                        backend.share(savedWifiPicker.currentValue)
+                    }
+                }
             }
         }
     }
@@ -730,6 +791,12 @@ ApplicationWindow {
                                 text: qsTr("Show current network")
                                 enabled: !window.working
                                 onClicked: backend.share()
+                            }
+                            Action {
+                                Layout.fillWidth: true
+                                text: qsTr("Show other network")
+                                enabled: !window.working
+                                onClicked: backend.listSavedWifi()
                             }
                             Action {
                                 Layout.fillWidth: true

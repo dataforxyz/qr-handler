@@ -26,7 +26,8 @@ public:
                           const QString &exposure = QString(),
                           const QString &resolution = QString());
     Q_INVOKABLE void cancelCamera();
-    Q_INVOKABLE void share();
+    Q_INVOKABLE void share(const QString &uuid = QString());
+    Q_INVOKABLE void listSavedWifi();
     Q_INVOKABLE void join();
     Q_INVOKABLE void copy(bool secret = false);
     Q_INVOKABLE void clear();
@@ -34,6 +35,7 @@ public:
 signals:
     void changed();
     void manualRequested(const QString &ssid, bool hidden);
+    void savedWifiListed(const QVariantList &profiles);
     void captureFinished();
 
 private:

@@ -21,10 +21,15 @@ if name=='nmcli':
  if 'status' in args:
   if os.environ.get('LC_ALL') != 'C': sys.exit(5)
   print('enp0:ethernet:connected\\nwlp2:wifi:disconnected\\nwlp3:wifi:connected\\nwg0:wireguard:connected (externally)')
+ elif 'UUID,TYPE' in args:
+  print('test-profile-uuid:802-11-wireless\\nsaved-wifi:802-11-wireless\\nwired:802-3-ethernet')
+ elif '--active' in args:
+  print('test-profile-uuid')
  elif '--get-values' in args:
   field=args[args.index('--get-values')+1]
   if field=='GENERAL.CON-UUID': print('test-profile-uuid')
   elif field=='802-11-wireless.ssid': print(os.environ.get('NM_SSID','Coffee; Room:5G'))
+  elif field=='connection.id': print('Saved profile')
   elif field=='802-11-wireless.hidden': print(os.environ.get('NM_HIDDEN','no'))
   elif field=='802-11-wireless-security.key-mgmt':
    if os.environ.get('FAIL_SECURITY'): sys.exit(10)
@@ -85,6 +90,14 @@ with tempfile.TemporaryDirectory(prefix='desktop-sweep-') as directory:
     shell(capture + 'action_share || true', FAIL_SECURITY='1')
     assert not output.read_text()
     ok('QR sharing handles WPA, open Wi-Fi, inaccessible secrets and profile errors without root file reads')
+
+    calls = shell('window_saved_wifi > "$AUDIT_OUTPUT"')
+    assert output.read_bytes().split(b'\0') == [b'saved-wifi', b'Coffee; Room:5G (Saved profile)', b'']
+    assert all('--show-secrets' not in c for c in calls)
+    calls = shell('window_share saved-wifi > "$AUDIT_OUTPUT"', NM_HIDDEN='yes')
+    assert output.read_bytes().split(b'\0')[2] == (expected[:-1] + 'H:true;').encode()
+    assert all(c[-1] == 'saved-wifi' for c in calls)
+    ok('Saved Wi-Fi listing excludes active and wired profiles and shares only the selected profile')
 
     calls = shell("connect_from_qr 'wifi:T:WPA;S:Coffee\\; Room\\:5G;P:synthetic\\;secret\\:1;H:true;;'")
     connects = [c for c in calls if c[0] == 'nmcli' and 'connect' in c]

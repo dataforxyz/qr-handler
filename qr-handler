@@ -172,13 +172,18 @@ decode_camera() {
 # ---- actions ----------------------------------------------------------------
 
 action_share() {
-  local dev ssid uuid security pass hidden suffix=';'
+  local dev uuid
   dev=$(wifi_device)
   [[ -z $dev ]] && { note "No Wi-Fi device found"; return 1; }
   uuid=$(active_wifi_uuid "$dev")
   [[ -n $uuid && $uuid != -- ]] || { note "Not connected to any Wi-Fi"; return 1; }
+  share_wifi_profile "$uuid"
+}
+
+share_wifi_profile() {
+  local uuid="$1" ssid security pass hidden suffix=';'
   ssid=$(nmcli --escape no --get-values 802-11-wireless.ssid connection show uuid "$uuid" 2>/dev/null)
-  [[ -z $ssid ]] && { note "Not connected to any Wi-Fi"; return 1; }
+  [[ -z $ssid ]] && { note "Could not read the Wi-Fi profile."; return 1; }
   if ! security=$(nmcli --escape no --get-values 802-11-wireless-security.key-mgmt connection show uuid "$uuid" 2>/dev/null); then
     note "Could not read Wi-Fi security settings" "Open the network settings and try again."
     return 1
@@ -543,7 +548,27 @@ window_share() {
   note() { printf '%s\n' "$@" >&2; }
   show_qr() { printf '%s\0' "$@"; }
   action_manual() { printf '%s\0' "$@"; }
-  action_share
+  if [[ -n ${1:-} ]]; then
+    share_wifi_profile "$1"
+  else
+    action_share
+  fi
+}
+
+window_saved_wifi() {
+  local profiles active uuid type ssid name
+  command -v nmcli >/dev/null || { printf '%s\n' "Install NetworkManager to share Wi-Fi." >&2; return 1; }
+  profiles=$(LC_ALL=C nmcli -t -f UUID,TYPE connection show 2>/dev/null) || return 1
+  active=$(LC_ALL=C nmcli -t -f UUID connection show --active 2>/dev/null) || return 1
+  while IFS=: read -r uuid type; do
+    [[ $type == 802-11-wireless || $type == wifi ]] || continue
+    [[ -n $uuid && $'\n'$active$'\n' != *$'\n'"$uuid"$'\n'* ]] || continue
+    ssid=$(nmcli --escape no --get-values 802-11-wireless.ssid connection show uuid "$uuid" 2>/dev/null) || continue
+    [[ -n $ssid ]] || continue
+    name=$(nmcli --escape no --get-values connection.id connection show uuid "$uuid" 2>/dev/null)
+    [[ -n $name && $name != "$ssid" ]] && ssid="$ssid ($name)"
+    printf '%s\0' "$uuid" "$ssid"
+  done <<<"$profiles"
 }
 
 window_join() {
@@ -564,7 +589,8 @@ window_join() {
 case "${1:-menu}" in
   _camera)        window_camera "${2:-}" "${3:-}" "${4:-}" ;;
   _screen)        window_scan ;;
-  _share)         window_share ;;
+  _share)         window_share "${2:-}" ;;
+  _saved_wifi)    window_saved_wifi ;;
   _join)          window_join ;;
   share)          action_share ;;
   scan-camera)    action_scan_camera ;;

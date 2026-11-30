@@ -390,13 +390,34 @@ void Backend::retranslate()
     }
 }
 
-void Backend::share()
+void Backend::listSavedWifi()
+{
+    if (busy)
+        return;
+    message = tr("Reading saved Wi-Fi networks…");
+    run(helper, {"_saved_wifi"}, {}, [this](int code, const QByteArray &output, const QString &error) {
+        if (code != 0) {
+            finish(error.isEmpty() ? tr("Could not list saved Wi-Fi networks.") : helperStatus(error));
+            return;
+        }
+        QVariantList profiles;
+        const auto fields = output.split('\0');
+        for (qsizetype i = 0; i + 1 < fields.size(); i += 2) {
+            profiles.append(QVariantMap{{"uuid", QString::fromUtf8(fields[i])},
+                                        {"label", QString::fromUtf8(fields[i + 1])}});
+        }
+        finish({});
+        emit savedWifiListed(profiles);
+    });
+}
+
+void Backend::share(const QString &uuid)
 {
     if (busy)
         return;
     clear();
-    message = tr("Reading the active Wi-Fi profile…");
-    run(helper, {"_share"}, {}, [this](int code, const QByteArray &output, const QString &error) {
+    message = tr("Reading the Wi-Fi profile…");
+    run(helper, {"_share", uuid}, {}, [this](int code, const QByteArray &output, const QString &error) {
         const auto fields = output.split('\0');
         if (fields.size() == 4 && !fields[2].isEmpty() && code == 0) {
             network = QString::fromUtf8(fields[0]);
@@ -406,7 +427,7 @@ void Backend::share()
             finish({});
             emit manualRequested(QString::fromUtf8(fields[0]), fields[1] == "yes");
         } else {
-            finish(error.isEmpty() ? tr("Could not read the active Wi-Fi profile.") : helperStatus(error));
+            finish(error.isEmpty() ? tr("Could not read the Wi-Fi profile.") : helperStatus(error));
         }
     });
 }
