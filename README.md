@@ -37,7 +37,7 @@ Choose **Enlarge QR code** if a dense QR is difficult to scan.
 
 Camera scans start with the camera’s normal exposure. If the code takes time
 to read, **Adaptive** cycles through shorter and longer exposures about every
-two seconds on supported V4L2 cameras. The preview keeps running, and the app
+half second on supported V4L2 cameras. The preview keeps running, and the app
 restores the original exposure when the scan ends. **Scan → Camera settings**
 also offers fixed exposure presets and a resolution request for the next scan.
 The device defaults to `/dev/video0`. For screen capture, use a Wayland compositor that supports `grim`

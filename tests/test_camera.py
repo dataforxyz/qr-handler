@@ -27,7 +27,7 @@ if [[ ${WAIT_FOR_CANCEL:-} == 1 ]]; then
   exec sleep 60
 fi
 if [[ ${WAIT_FOR_ADAPTIVE:-} == 1 ]]; then
-  for ((attempt = 0; attempt < 120; attempt++)); do
+  for ((attempt = 0; attempt < 60; attempt++)); do
     if grep -q -- '--set-ctrl=exposure_time_absolute=200' "$DRIVER_LOG" 2>/dev/null; then
       printf 'synthetic QR\n'
       exit 0
@@ -101,7 +101,7 @@ def main():
         preview_log.unlink()
 
         adaptive = subprocess.run(command, env=dict(env, WAIT_FOR_ADAPTIVE="1"),
-                                  capture_output=True, timeout=9, check=True)
+                                  capture_output=True, timeout=5, check=True)
         assert adaptive.stdout == b"synthetic QR\n"
         assert preview_log.read_text().splitlines().count("/dev/null") == 1
         assert driver_log.read_text().splitlines() == [

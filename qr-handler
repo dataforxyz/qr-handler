@@ -433,7 +433,7 @@ camera_restore_exposure() {
 }
 
 camera_pause() {
-  sleep 2 &
+  sleep 0.5 &
   delay=$!
   wait "$delay"
   delay=""
@@ -446,7 +446,7 @@ camera_adapt() {
   camera_pause
   camera_exposure_limits || exit 0
 
-  # Keep one preview running and give its decoder two seconds at each exposure.
+  # Keep the decoder running while each exposure settles across several frames.
   while true; do
     changed=true
     if ! camera_control auto_exposure=1; then
