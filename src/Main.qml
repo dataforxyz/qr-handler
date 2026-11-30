@@ -306,6 +306,8 @@ ApplicationWindow {
         implicitHeight: 36
         leftPadding: 12
         rightPadding: 12
+        topPadding: 0
+        bottomPadding: 0
         background: Rectangle {
             color: entry.hovered || entry.activeFocus ? window.accentWash : window.color
             border.color: entry.activeFocus ? theme.accent : window.line
@@ -316,6 +318,7 @@ ApplicationWindow {
             spacing: 8
             Text {
                 Layout.fillWidth: true
+                Layout.alignment: Qt.AlignVCenter
                 text: entry.text
                 textFormat: Text.PlainText
                 color: entry.enabled ? theme.foreground : window.muted
@@ -324,6 +327,7 @@ ApplicationWindow {
                 verticalAlignment: Text.AlignVCenter
             }
             Text {
+                Layout.alignment: Qt.AlignVCenter
                 text: Qt.application.layoutDirection === Qt.RightToLeft ? "‹" : "›"
                 color: window.muted
                 font.pixelSize: 18
@@ -1104,8 +1108,8 @@ ApplicationWindow {
                         Layout.minimumHeight: 46
                         Layout.maximumHeight: window.hasRead ? Math.max(46, resultText.contentHeight + 24)
                                                               : Layout.preferredHeight
-                        Layout.preferredHeight: Math.max(46, Math.min(window.hasQr ? 56 : (window.compact ? 66 : 112),
-                                                                       resultText.contentHeight + 24))
+                        Layout.preferredHeight: window.hasRead ? Layout.maximumHeight
+                            : Math.max(46, Math.min(56, resultText.contentHeight + 24))
                         contentWidth: availableWidth
                         clip: true
                         topPadding: 10
@@ -1183,8 +1187,8 @@ ApplicationWindow {
                         limit: window.historyLimit
                     }
                     Item {
-                        visible: window.inlineHistory && !window.hasQr &&
-                                 (!window.hasRead || resultScroll.Layout.maximumHeight <= resultScroll.Layout.preferredHeight)
+                        visible: window.inlineHistory && !window.hasQr
+                        Layout.preferredHeight: 0
                         Layout.fillHeight: true
                     }
                 }
