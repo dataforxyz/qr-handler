@@ -10,8 +10,8 @@ ApplicationWindow {
     visible: startupAction !== "scan-screen"
     width: 1000
     height: 700
-    minimumWidth: 760
-    minimumHeight: 575
+    minimumWidth: 360
+    minimumHeight: 460
     title: qsTr("QR Handler")
     color: theme.background
     Material.theme: (theme.background.r + theme.background.g + theme.background.b) / 3 < 0.55
@@ -35,13 +35,14 @@ ApplicationWindow {
     property var recentHistory: []
     readonly property var earlierHistory: recentHistory.filter(value => value !== backend.payload)
     readonly property int historyLimit: Math.max(0, Math.floor((resultColumn.historyRoom - 42) / 42))
-    readonly property int formHistoryLimit: Math.max(0, Math.floor(
+    readonly property int formHistoryLimit: narrow ? 0 : Math.max(0, Math.floor(
         (editor.availableHeight - createFields.implicitHeight - editorContents.spacing - 42) / 42))
     readonly property bool inlineHistory: page !== 2 && historyLimit > 0 &&
         (earlierHistory.length > 0 || (!hasRead && !hasQr && recentHistory.length === 0))
     readonly property bool working: backend.busy || capturingScreen
+    readonly property bool narrow: width < 730
     readonly property bool compact: height < 650
-    readonly property int cardMargin: compact ? 18 : 24
+    readonly property int cardMargin: narrow ? 14 : (compact ? 18 : 24)
     property var cameraPreferences: backend.cameraPreferences
     readonly property bool cameraReady: cameraPreferences.device !== "custom" ||
         cameraPreferences.customPath.trim().length > 0
@@ -100,7 +101,23 @@ ApplicationWindow {
         }
     }
     onPageChanged: refreshHistory()
-    onHasQrChanged: if (!hasQr) revealPassword = false
+    onHasQrChanged: {
+        if (!hasQr)
+            revealPassword = false
+        else
+            revealResult()
+    }
+    onHasReadChanged: if (hasRead) revealResult()
+
+    function revealResult() {
+        if (narrow) {
+            Qt.callLater(() => {
+                if (narrow)
+                    workspaceScroll.contentItem.contentY = Math.max(0, Math.min(
+                        resultCard.y, workspaceGrid.height - workspaceScroll.availableHeight))
+            })
+        }
+    }
 
     function blend(tint, amount) {
         const base = theme.background
@@ -115,6 +132,7 @@ ApplicationWindow {
         backend.clear()
         revealPassword = false
         page = index
+        workspaceScroll.contentItem.contentY = 0
         editor.contentItem.contentY = 0
         if (index === 1)
             selectType(selectedType)
@@ -492,7 +510,7 @@ ApplicationWindow {
         property var entries: []
         parent: Overlay.overlay
         anchors.centerIn: parent
-        width: 490
+        width: Math.min(490, window.width - 32)
         padding: 20
         modal: true
         header: null
@@ -520,7 +538,7 @@ ApplicationWindow {
             ListView {
                 id: historyList
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(contentHeight, 275)
+                Layout.preferredHeight: Math.min(contentHeight, Math.max(100, window.height - 225))
                 visible: count > 0
                 clip: true
                 spacing: 6
@@ -625,7 +643,7 @@ ApplicationWindow {
             ListView {
                 id: savedWifiPicker
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(contentHeight, 256)
+                Layout.preferredHeight: Math.min(contentHeight, Math.max(100, window.height - 230))
                 Accessible.name: qsTr("Saved Wi-Fi networks")
                 visible: count > 0
                 clip: true
@@ -761,10 +779,12 @@ ApplicationWindow {
                 contentHeight: settingsBody.implicitHeight
                 clip: true
                 ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-                RowLayout {
+                GridLayout {
                     id: settingsBody
                     width: settingsScroll.availableWidth
-                    spacing: 20
+                    columns: window.narrow ? 1 : 2
+                    columnSpacing: 20
+                    rowSpacing: 16
                     ColumnLayout {
                         Layout.fillWidth: true
                         Layout.preferredWidth: 350
@@ -899,7 +919,7 @@ ApplicationWindow {
         id: help
         parent: Overlay.overlay
         anchors.centerIn: parent
-        width: 410
+        width: Math.min(410, window.width - 32)
         title: qsTr("Keyboard shortcuts")
         header: null
         modal: true
@@ -944,59 +964,67 @@ ApplicationWindow {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 30
-        anchors.topMargin: window.compact ? 20 : 30
-        anchors.bottomMargin: window.compact ? 20 : 30
-        spacing: window.compact ? 15 : 20
+        anchors.margins: window.narrow ? 14 : 30
+        anchors.topMargin: window.narrow ? 12 : (window.compact ? 20 : 30)
+        anchors.bottomMargin: window.narrow ? 12 : (window.compact ? 20 : 30)
+        spacing: window.narrow ? 10 : (window.compact ? 15 : 20)
         LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
         LayoutMirroring.childrenInherit: true
 
-        RowLayout {
+        GridLayout {
             Layout.fillWidth: true
-            spacing: 13
-
-            Rectangle {
-                width: 35
-                height: 35
-                color: theme.accent
-                radius: theme.radius
-                Canvas {
-                    id: mark
-                    anchors.fill: parent
-                    onPaint: {
-                        const ctx = getContext("2d")
-                        ctx.clearRect(0, 0, width, height)
-                        ctx.fillStyle = theme.background
-                        const squares = [[8, 8], [20, 8], [8, 20]]
-                        for (const square of squares) {
-                            ctx.fillRect(square[0], square[1], 7, 7)
-                            ctx.clearRect(square[0] + 2, square[1] + 2, 3, 3)
+            columns: window.width < 490 ? 1 : 2
+            columnSpacing: 13
+            rowSpacing: 8
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                Rectangle {
+                    width: 35
+                    height: 35
+                    color: theme.accent
+                    radius: theme.radius
+                    Canvas {
+                        id: mark
+                        anchors.fill: parent
+                        onPaint: {
+                            const ctx = getContext("2d")
+                            ctx.clearRect(0, 0, width, height)
+                            ctx.fillStyle = theme.background
+                            const squares = [[8, 8], [20, 8], [8, 20]]
+                            for (const square of squares) {
+                                ctx.fillRect(square[0], square[1], 7, 7)
+                                ctx.clearRect(square[0] + 2, square[1] + 2, 3, 3)
+                            }
+                            ctx.fillRect(20, 20, 3, 3)
+                            ctx.fillRect(24, 24, 3, 3)
                         }
-                        ctx.fillRect(20, 20, 3, 3)
-                        ctx.fillRect(24, 24, 3, 3)
+                        Connections { target: theme; function onChanged() { mark.requestPaint() } }
                     }
-                    Connections { target: theme; function onChanged() { mark.requestPaint() } }
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("QR Handler")
+                    font.pixelSize: 20
+                    font.weight: Font.DemiBold
+                    color: theme.foreground
                 }
             }
-            Label {
-                Layout.fillWidth: true
-                text: qsTr("QR Handler")
-                font.pixelSize: 20
-                font.weight: Font.DemiBold
-                color: theme.foreground
+            RowLayout {
+                spacing: window.narrow ? 6 : 13
+                Action {
+                    text: qsTr("History")
+                    visible: window.page !== 2
+                    enabled: !window.working
+                    onClicked: historyDialog.open()
+                }
+                Action {
+                    text: qsTr("Settings")
+                    enabled: !window.working
+                    onClicked: cameraSettings.open()
+                }
+                Action { text: qsTr("Shortcuts"); onClicked: help.open() }
             }
-            Action {
-                text: qsTr("History")
-                visible: window.page !== 2
-                enabled: !window.working
-                onClicked: historyDialog.open()
-            }
-            Action {
-                text: qsTr("Settings")
-                enabled: !window.working
-                onClicked: cameraSettings.open()
-            }
-            Action { text: qsTr("Shortcuts"); onClicked: help.open() }
         }
 
         RowLayout {
@@ -1016,16 +1044,32 @@ ApplicationWindow {
             Item { Layout.fillWidth: true }
         }
 
-        RowLayout {
+        ScrollView {
+            id: workspaceScroll
             Layout.fillWidth: true
             Layout.fillHeight: true
-            spacing: 16
+            Layout.preferredHeight: 0
+            clip: true
+            contentWidth: availableWidth
+            contentHeight: workspaceGrid.height
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+
+            Item {
+                id: workspaceGrid
+                width: workspaceScroll.availableWidth
+                readonly property real wideHeight: Math.max(315, workspaceScroll.availableHeight)
+                height: window.narrow ? formCard.height + 12 + resultCard.height : wideHeight
+                readonly property bool rtl: Qt.application.layoutDirection === Qt.RightToLeft
 
             Rectangle {
-                Layout.fillHeight: true
-                Layout.fillWidth: true
-                Layout.preferredWidth: 465
-                Layout.minimumWidth: 325
+                id: formCard
+                width: window.narrow ? workspaceGrid.width :
+                    Math.max(325, Math.min(workspaceGrid.width - 336, (workspaceGrid.width - 16) * 465 / 885))
+                x: !window.narrow && workspaceGrid.rtl ? workspaceGrid.width - width : 0
+                height: window.narrow
+                    ? editorContents.implicitHeight + 2 * window.cardMargin +
+                      (window.page === 1 ? createHeader.implicitHeight + generateButton.height + 20 : 0)
+                    : workspaceGrid.wideHeight
                 color: window.panel
                 border.color: window.line
                 radius: theme.radius
@@ -1075,7 +1119,7 @@ ApplicationWindow {
                     anchors.bottomMargin: generateButton.visible ? window.cardMargin + generateButton.height + 12 : window.cardMargin
                     leftPadding: mirrored && needsScroll ? 10 : 0
                     rightPadding: !mirrored && needsScroll ? 10 : 0
-                    readonly property bool needsScroll: contentHeight > availableHeight + 1
+                    readonly property bool needsScroll: !window.narrow && contentHeight > availableHeight + 1
                     contentWidth: availableWidth
                     contentHeight: editorContents.implicitHeight
                     clip: true
@@ -1165,7 +1209,7 @@ ApplicationWindow {
                                 id: textEditor
                                 visible: window.form.key === "text"
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: Math.min(110, Math.max(58, editor.availableHeight - 32))
+                                Layout.preferredHeight: window.narrow ? 110 : Math.min(110, Math.max(58, editor.availableHeight - 32))
                                 contentWidth: availableWidth
                                 clip: true
                                 background: Rectangle {
@@ -1267,10 +1311,13 @@ ApplicationWindow {
             }
 
             Rectangle {
-                Layout.fillHeight: true
-                Layout.fillWidth: true
-                Layout.preferredWidth: 420
-                Layout.minimumWidth: 320
+                id: resultCard
+                x: window.narrow || workspaceGrid.rtl ? 0 : formCard.width + 16
+                y: window.narrow ? formCard.height + 12 : 0
+                width: window.narrow ? workspaceGrid.width : workspaceGrid.width - formCard.width - 16
+                height: !window.narrow ? workspaceGrid.wideHeight : (window.hasQr
+                    ? Math.max(315, Math.min(420, workspaceScroll.availableHeight))
+                    : window.hasRead ? 300 : 160 + Math.min(4, window.earlierHistory.length) * 42)
                 color: window.panel
                 border.color: window.line
                 radius: theme.radius
@@ -1441,6 +1488,7 @@ ApplicationWindow {
                     }
                 }
             }
+        }
         }
 
         RowLayout {
