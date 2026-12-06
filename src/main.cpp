@@ -37,6 +37,8 @@ int main(int argc, char **argv)
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
+    if (action == "open" && argc > 2)
+        engine.setInitialProperties({{"startupAction", QString::fromLocal8Bit(argv[2])}});
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlApplicationEngine::retranslate);
     QObject::connect(&translator, &Translator::changed, &backend, &Backend::retranslate);
     engine.load(QUrl("qrc:/Main.qml"));

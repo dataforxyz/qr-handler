@@ -6,7 +6,8 @@ import QtQuick.Layouts
 
 ApplicationWindow {
     id: window
-    visible: true
+    property string startupAction: ""
+    visible: startupAction !== "scan-screen"
     width: 1000
     height: 700
     minimumWidth: 760
@@ -72,7 +73,32 @@ ApplicationWindow {
         backend.openHistory(page === 0, value)
     }
 
-    Component.onCompleted: refreshHistory()
+    Component.onCompleted: {
+        refreshHistory()
+        Qt.callLater(startFromLauncher)
+    }
+
+    function startFromLauncher() {
+        switch (startupAction) {
+        case "share-wifi":
+            selectPage(2)
+            backend.share()
+            break
+        case "saved-wifi":
+            selectPage(2)
+            backend.listSavedWifi()
+            break
+        case "scan-camera":
+            startCamera()
+            break
+        case "scan-screen":
+            startRegion()
+            break
+        case "create":
+            selectPage(1)
+            break
+        }
+    }
     onPageChanged: refreshHistory()
     onHasQrChanged: if (!hasQr) revealPassword = false
 

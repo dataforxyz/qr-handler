@@ -75,6 +75,20 @@ Omarchy. Other languages fall back to English.
 
 Single-letter shortcuts work outside text fields.
 
+### Omarchy launcher triggers
+
+Add the entries from [omarchy-menu.jsonc](omarchy-menu.jsonc) to your
+`~/.config/omarchy/extensions/omarchy-menu.jsonc` to search for these actions
+from **Super+Space**.
+
+| Trigger | Opens directly to |
+| --- | --- |
+| **Share My Wi-Fi** | QR for the current network |
+| **Share Saved Wi-Fi** | Searchable saved-network picker |
+| **Scan QR with Camera** | Camera scan using your saved settings |
+| **Scan QR from Screen** | Screen area selection |
+| **Create QR Code** | Create form |
+
 ## Development
 
 ```bash
