@@ -1,2 +1,8 @@
 *.png
 *.swp
+
+/build/
+/pkgbuild/pkg/
+/pkgbuild/src/
+/pkgbuild/*.pkg.tar*
+!assets/screenshot.png

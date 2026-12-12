@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Add or remove QR Handler's icon in Omarchy's icon sets, so Omarchy redraws it
+# in the current theme's colors. Does nothing outside Omarchy.
+#
+# Templates go in ~/.config/omarchy/icons/<set>/qr-handler.svg.tpl. Only files
+# this script wrote, as recorded by hash in its state file, are replaced or
+# removed; a template the user drew themselves is kept.
+set -euo pipefail
+
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+USER_SETS="$HOME/.config/omarchy/icons"
+STATE="$HOME/.local/state/qr-handler/omarchy-icons.sha256"
+
+case "${1:-}" in
+  install | remove) action=$1 ;;
+  *) echo "Usage: $0 install|remove" >&2; exit 2 ;;
+esac
+
+command -v omarchy-theme-set-icons >/dev/null 2>&1 || exit 0
+
+ours() {
+  [[ -f $STATE ]] && grep -Fxq "$(sha256sum "$1" | cut -d ' ' -f 1)  $1" "$STATE"
+}
+
+recorded=()
+for template in "$ROOT"/icons/*/qr-handler.svg.tpl; do
+  dest="$USER_SETS/$(basename "$(dirname "$template")")/qr-handler.svg.tpl"
+  if [[ -e $dest ]] && ! ours "$dest"; then
+    [[ $action == install ]] && cmp -s "$template" "$dest" && recorded+=("$dest") && continue
+    echo "Kept $dest because QR Handler did not write it."
+    continue
+  fi
+  if [[ $action == install ]]; then
+    install -Dm 644 "$template" "$dest"
+    recorded+=("$dest")
+  else
+    rm -f -- "$dest"
+  fi
+done
+
+mkdir -p "$(dirname "$STATE")"
+if ((${#recorded[@]})); then
+  sha256sum "${recorded[@]}" > "$STATE"
+else
+  rm -f -- "$STATE"
+  rmdir "$(dirname "$STATE")" 2>/dev/null || true
+fi
+
+omarchy-theme-set-icons 2>/dev/null || true

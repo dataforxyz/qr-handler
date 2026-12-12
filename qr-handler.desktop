@@ -1,7 +1,9 @@
 [Desktop Entry]
 Name=QR Handler
 GenericName=QR code scanner & generator
+GenericName[es]=Escáner y generador de códigos QR
 Comment=Scan, read, or generate QR codes (camera or on-screen); Wi-Fi login & share
+Comment[es]=Escanea, lee y genera códigos QR con la cámara o en pantalla, y comparte Wi-Fi
 Exec=qr-handler
 Icon=qr-handler
 Terminal=false
