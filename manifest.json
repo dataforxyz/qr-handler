@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "dataforxyz.qr-handler",
+  "name": "QR Handler",
+  "version": "1.0.0",
+  "homepage": "https://github.com/dataforxyz/qr-handler",
+  "description": "Scan, create, and share QR codes, including Wi-Fi logins, from your bar.",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "plugin/BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "QR Handler",
+    "defaultSection": "tray",
+    "allowMultiple": false
+  }
+}
