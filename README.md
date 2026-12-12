@@ -51,6 +51,11 @@ This copies `qr-handler` to `~/.local/bin/` and a launcher entry to
 `~/.local/share/applications/`. Search **"qr"** in your launcher (via
 Super+Space) to run it. Uninstall with `./uninstall.sh`.
 
+On Omarchy, the installer also adds the icon to the Papercraft and Arcade icon
+sets (`~/.config/omarchy/icons/<set>/qr-handler.svg.tpl`), so it is redrawn in
+your theme's colors whenever you switch themes or `omarchy icons set`. With the
+`original` set, or on other desktops, the plain QR icon is used.
+
 ## Dependencies
 
 Arch package names:
@@ -97,7 +102,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## Development checks
 
-Run `bash -n qr-handler install.sh uninstall.sh` and
+Run `bash -n qr-handler install.sh uninstall.sh`, `xmllint --noout icons/*/*.svg.tpl` and
 `python3 tests/test_networkmanager.py`. The tests use synthetic profiles and
 mocked commands; they do not read saved Wi-Fi secrets, connect to networks,
 or open camera/display windows. Real camera scanning and Wi-Fi joining still
