@@ -3,9 +3,13 @@
   "id": "dataforxyz.qr-handler",
   "name": "QR Handler",
   "version": "1.0.0",
+  "author": "dataforxyz",
+  "license": "MIT",
   "homepage": "https://github.com/dataforxyz/qr-handler",
   "description": "Scan, create, and share QR codes, including Wi-Fi logins, from your bar.",
-  "kinds": ["bar-widget"],
+  "kinds": [
+    "bar-widget"
+  ],
   "entryPoints": {
     "barWidget": "plugin/BarWidget.qml"
   },
