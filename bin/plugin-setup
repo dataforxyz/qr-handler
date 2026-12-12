@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Install or update QR Handler from the Omarchy plugin's checkout, after asking.
+set -euo pipefail
+
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+
+echo "QR Handler will be built from $ROOT and installed as a system package,"
+echo "with any missing dependencies, a launcher entry, and an Omarchy themed icon."
+gum confirm "Install or update QR Handler?" || exit 130
+"$ROOT/bin/install"

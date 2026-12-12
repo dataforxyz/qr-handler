@@ -1,0 +1,34 @@
+import QtQuick
+import qs.Commons
+import qs.Ui
+
+// A QR button for the bar. Left click opens QR Handler, or offers to install it
+// when it isn't installed yet; right click installs or updates it from this
+// plugin's checkout.
+BarWidget {
+  id: root
+  moduleName: "dataforxyz.qr-handler"
+  implicitWidth: button.implicitWidth
+  implicitHeight: button.implicitHeight
+
+  readonly property string setup: decodeURIComponent(String(Qt.resolvedUrl("../bin/plugin-setup")).replace(/^file:\/\//, ""))
+  readonly property string setupCommand: "omarchy-launch-floating-terminal-with-presentation '"
+    + setup.replace(/'/g, "'\\''") + "'"
+
+  BarIconButton {
+    id: button
+    anchors.fill: parent
+    bar: root.bar
+    text: "󰐲"
+    tooltipText: "QR Handler"
+    onPressed: function(mouseButton) {
+      if (!root.bar)
+        return
+      if (mouseButton === Qt.LeftButton)
+        root.bar.run("if command -v qr-handler >/dev/null; then exec qr-handler open; else exec "
+          + root.setupCommand + "; fi")
+      else if (mouseButton === Qt.RightButton)
+        root.bar.run("exec " + root.setupCommand)
+    }
+  }
+}
