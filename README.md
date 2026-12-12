@@ -30,6 +30,23 @@ sets (`~/.config/omarchy/icons/<set>/qr-handler.svg.tpl`), so it is redrawn in
 your theme's colors whenever you switch themes or `omarchy icons set`. With the
 `original` set, or on other desktops, the plain QR icon is used.
 
+## Install as an Omarchy plugin
+
+QR Handler also comes as an Omarchy bar plugin:
+
+```bash
+omarchy plugin add https://github.com/dataforxyz/qr-handler.git --enable
+```
+
+This adds a QR button to your bar. Click it to open QR Handler. The first time,
+or whenever you right-click it, it asks before building and installing the app
+from the plugin's checkout with `./bin/install`. To update, run
+`omarchy plugin update dataforxyz.qr-handler`, then right-click the button.
+
+To remove everything, run `sudo pacman -R qr-handler`, then
+`~/.config/omarchy/plugins/dataforxyz.qr-handler/bin/omarchy-icons remove`, then
+`omarchy plugin remove dataforxyz.qr-handler`.
+
 ## Use QR Handler
 
 | Workspace | What you can do |
@@ -99,12 +116,13 @@ from **Super+Space**.
 ```bash
 ./bin/build
 ./build/qr-handler
-for script in qr-handler install.sh uninstall.sh bin/build bin/install bin/omarchy-icons; do
+for script in qr-handler install.sh uninstall.sh bin/build bin/install bin/omarchy-icons bin/plugin-setup; do
   bash -n "$script" || break
 done
 python3 tests/test_networkmanager.py
 python3 tests/test_camera.py
 xmllint --noout icons/*/*.svg.tpl
+omarchy plugin validate .
 ```
 
 The native window uses Qt 6 Quick, `qrencode`, ZBar, `grim`, `slurp`, and
