@@ -102,7 +102,8 @@ MIT — see [LICENSE](LICENSE).
 
 ## Development checks
 
-Run `bash -n qr-handler install.sh uninstall.sh`, `xmllint --noout icons/*/*.svg.tpl` and
+Run `for f in qr-handler install.sh uninstall.sh; do bash -n "$f"; done`,
+`xmllint --noout icons/*/*.svg.tpl` and
 `python3 tests/test_networkmanager.py`. The tests use synthetic profiles and
 mocked commands; they do not read saved Wi-Fi secrets, connect to networks,
 or open camera/display windows. Real camera scanning and Wi-Fi joining still
