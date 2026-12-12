@@ -23,6 +23,19 @@ echo "  $BIN_DIR/qr-handler"
 echo "  $APP_DIR/qr-handler.desktop"
 echo "  $ICON_DIR/qr-handler.png"
 
+# On Omarchy, add the icon to its icon sets so it is redrawn in the current
+# theme's colors, like Omarchy's own apps. A set without a drawing of ours (for
+# example `original`) keeps showing the PNG above.
+if command -v omarchy-theme-set-icons >/dev/null; then
+  OMARCHY_ICONS="$HOME/.config/omarchy/icons"
+  for tpl in "$SRC"/icons/*/qr-handler.svg.tpl; do
+    set_name="$(basename "$(dirname "$tpl")")"
+    install -Dm 644 "$tpl" "$OMARCHY_ICONS/$set_name/qr-handler.svg.tpl"
+    echo "  $OMARCHY_ICONS/$set_name/qr-handler.svg.tpl"
+  done
+  omarchy-theme-set-icons 2>/dev/null || true
+fi
+
 # Friendly dependency check (Arch package names in parentheses).
 miss=()
 for c in qrencode zbarimg zbarcam grim slurp imv magick wl-copy notify-send nmcli; do
