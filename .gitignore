@@ -6,3 +6,4 @@
 /pkgbuild/src/
 /pkgbuild/*.pkg.tar*
 !assets/screenshot.png
+!/preview.png
