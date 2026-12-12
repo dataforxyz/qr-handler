@@ -20,10 +20,15 @@ press **Super+Space**, search for **QR Handler**, and press Enter. You can also
 run `qr-handler`.
 
 - **Update** from the same checkout with `git pull --ff-only && ./bin/install`.
-- **Uninstall** with `sudo pacman -R qr-handler`.
+- **Uninstall** with `sudo pacman -R qr-handler && ./bin/omarchy-icons remove`.
 - **Install for your user** with `./install.sh` if you already have the
   dependencies or prefer to keep the app under `~/.local`. Run the same
   script again to update, and `./uninstall.sh` to remove it.
+
+On Omarchy, both installers also add the icon to the Papercraft and Arcade icon
+sets (`~/.config/omarchy/icons/<set>/qr-handler.svg.tpl`), so it is redrawn in
+your theme's colors whenever you switch themes or `omarchy icons set`. With the
+`original` set, or on other desktops, the plain QR icon is used.
 
 ## Use QR Handler
 
@@ -94,11 +99,12 @@ from **Super+Space**.
 ```bash
 ./bin/build
 ./build/qr-handler
-for script in qr-handler install.sh uninstall.sh bin/build bin/install; do
+for script in qr-handler install.sh uninstall.sh bin/build bin/install bin/omarchy-icons; do
   bash -n "$script" || break
 done
 python3 tests/test_networkmanager.py
 python3 tests/test_camera.py
+xmllint --noout icons/*/*.svg.tpl
 ```
 
 The native window uses Qt 6 Quick, `qrencode`, ZBar, `grim`, `slurp`, and

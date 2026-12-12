@@ -123,6 +123,7 @@ command -v gtk-update-icon-cache >/dev/null 2>&1 && \
   gtk-update-icon-cache -q "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
 command -v update-desktop-database >/dev/null 2>&1 && \
   update-desktop-database "$APP_DIR" 2>/dev/null || true
+"$ROOT/bin/omarchy-icons" install
 
 cat <<EOF
 Installed QR Handler.

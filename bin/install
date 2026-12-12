@@ -24,3 +24,4 @@ install -m644 "$ROOT/pkgbuild/PKGBUILD" "$package_dir/PKGBUILD"
 cd "$package_dir"
 makepkg --syncdeps --install --force --noconfirm
 "$ROOT/uninstall.sh"
+"$ROOT/bin/omarchy-icons" install
