@@ -559,7 +559,8 @@ void Backend::join()
     if (busy || !payload.startsWith("WIFI:", Qt::CaseInsensitive))
         return;
     message = tr("Connecting through NetworkManager…");
-    run(helper, {"_join"}, payload.toUtf8(), [this](int code, const QByteArray &, const QString &error) {
+    // The app joins in a child process of itself, reading the QR on stdin.
+    run(QCoreApplication::applicationFilePath(), {"_wifi-join"}, payload.toUtf8(), [this](int code, const QByteArray &, const QString &error) {
         finish(error.isEmpty() ? (code == 0 ? tr("Connected to Wi-Fi.") :
                                               tr("Could not connect to Wi-Fi.")) : helperStatus(error));
     });

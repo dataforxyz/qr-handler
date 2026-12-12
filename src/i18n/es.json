@@ -14,6 +14,7 @@
   "Cancel camera scan": "Cancelar escaneo con cámara",
   "Cancel or close dialog": "Cancelar o cerrar el diálogo",
   "Cannot share this network as a password QR": "Esta red no se puede compartir mediante un código QR con contraseña.",
+  "Check the Wi-Fi password and try again.": "Revisa la contraseña de Wi-Fi e inténtalo de nuevo.",
   "Choose what the code should contain.": "Elige qué incluir en el código.",
   "Clear create history": "Borrar historial de creación",
   "Clear history": "Borrar historial",
@@ -74,6 +75,7 @@
   "Manual exposure is unavailable. Try the camera default.": "La exposición manual no está disponible. Prueba la configuración de la cámara.",
   "Message (optional)": "Mensaje (opcional)",
   "Network name (SSID)": "Nombre de la red (SSID)",
+  "NetworkManager did not allow this connection.": "NetworkManager no permitió esta conexión.",
   "No QR code was read.": "No se pudo leer un código QR.",
   "No Wi-Fi device found": "No se encontró un dispositivo Wi-Fi.",
   "No cameras detected.": "No se detectaron cámaras.",
@@ -140,5 +142,6 @@
   "Website URL": "URL del sitio web",
   "Whitespace": "Espacios en blanco",
   "Wi-Fi network": "Red Wi-Fi",
+  "Wi-Fi network not found": "No se encontró la red Wi-Fi.",
   "Your QR code will appear here.": "Aquí aparecerá el código QR."
 }
