@@ -22,6 +22,8 @@ with open(os.environ['AUDIT_LOG'],'a') as f:
   f.write(json.dumps(['app-env', *os.environ.values()])+'\\n')
 if name=='app' and os.environ.get('APP_FAIL'):
  sys.stderr.write(os.environ['APP_FAIL']+'\\n'); sys.exit(1)
+if name=='app' and os.environ.get('APP_NOTE'):
+ sys.stderr.write(os.environ['APP_NOTE']+'\\n')
 if name=='nmcli':
  if 'status' in args:
   if os.environ.get('LC_ALL') != 'C': sys.exit(5)
@@ -137,12 +139,20 @@ with tempfile.TemporaryDirectory(prefix='desktop-sweep-') as directory:
     no_secret_in_argv(calls)
     assert ['notify-send', '-a', 'QR Handler', '-u', 'critical', '❌ Could not connect to “Coffee; Room:5G”',
             'Check the Wi-Fi password and try again.'] in calls, calls
-    ok("QR joining reports the app's error")
+    calls = shell(f"connect_from_qr '{wpa_qr}'", APP_NOTE='Connected, but the Wi-Fi network could not be saved.')
+    assert ['notify-send', '-a', 'QR Handler', '-u', 'normal', '✅ Connected to “Coffee; Room:5G”',
+            'Connected, but the Wi-Fi network could not be saved.'] in calls, calls
+    ok("QR joining reports the app's errors and notes")
 
-    calls = shell(f"connect_from_qr '{wpa_qr}'", data='inherited', **{'pass': 'p', 'payload': 'y'})
-    [leaked] = [c for c in calls if c[0] == 'app-env']
-    # Report only the leaked values: the rest of the environment may hold secrets.
-    assert not [v for v in leaked[1:] if secret in v or 'Coffee' in v], 'QR leaked into the environment'
+    scan = f"decode_camera() {{ printf '%s' '{wpa_qr}'; }}; "
+    for code in [f"connect_from_qr '{wpa_qr}'", scan + 'action_scan_camera']:
+        calls = shell(code, d='inherited', data='inherited', **{'pass': 'p', 'payload': 'y'})
+        no_secret_in_argv(calls)
+        [leaked] = [c for c in calls if c[0] == 'app-env']
+        # Report only the leaked values: the rest of the environment may hold secrets.
+        assert not [v for v in leaked[1:] if secret in v or 'Coffee' in v], 'QR leaked into the environment'
+    calls = shell(scan + 'action_inspect_camera', d='inherited')
+    no_secret_in_argv(calls)
     calls = shell(f"inspect_data '{wpa_qr}'", data='inherited')
     no_secret_in_argv(calls)
     calls = shell("inspect_data 'otpauth://totp/x?secret=ABCDEF'")

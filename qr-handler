@@ -5,8 +5,13 @@
 #   deps: omarchy-menu-select, omarchy-menu-input, nmcli, qrencode, grim, slurp, zbar (zbarimg), imv,
 #         wl-clipboard, notify-send
 set -uo pipefail
-# Locals inherit an export from the environment; these hold QR secrets.
-unset -v data pass payload caption copy_text
+# A local inherits the export of a same-named environment variable, which would
+# pass QR secrets to child processes. This script's variables are lowercase, so
+# stop exporting lowercase names (proxy settings excepted).
+for name in $(compgen -e); do
+  [[ $name == *[[:lower:]]* && ${name,,} != *_proxy ]] && export -n "$name"
+done
+unset -v name
 
 # ---- small helpers ----------------------------------------------------------
 
@@ -346,7 +351,7 @@ action_create() {
 # binary joins through NetworkManager's library and reads the QR on stdin, so
 # the password never appears in a command line.
 connect_from_qr() { # data
-  local data="$1" ssid app error
+  local data="$1" ssid app error online="You're online."
   [[ -z $data ]] && return 1
 
   # Not a Wi-Fi QR? Just surface the decoded text.
@@ -363,7 +368,7 @@ connect_from_qr() { # data
   [[ -x $app ]] || app=$(command -v qr-handler || true)
   note "Connecting to “$ssid”…"
   if error=$(printf '%s' "$data" | "$app" _wifi-join 2>&1 >/dev/null); then
-    notify-send -a "QR Handler" -u normal "✅ Connected to “$ssid”" "You're online."
+    notify-send -a "QR Handler" -u normal "✅ Connected to “$ssid”" "${error:-$online}"
     return 0
   fi
   notify-send -a "QR Handler" -u critical "❌ Could not connect to “$ssid”" \
