@@ -124,6 +124,7 @@ command -v gtk-update-icon-cache >/dev/null 2>&1 && \
 command -v update-desktop-database >/dev/null 2>&1 && \
   update-desktop-database "$APP_DIR" 2>/dev/null || true
 "$ROOT/bin/omarchy-icons" install
+"$ROOT/bin/omarchy-menu" install || true
 
 cat <<EOF
 Installed QR Handler.

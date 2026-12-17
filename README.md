@@ -20,7 +20,8 @@ press **Super+Space**, search for **QR Handler**, and press Enter. You can also
 run `qr-handler`.
 
 - **Update** from the same checkout with `git pull --ff-only && ./bin/install`.
-- **Uninstall** with `sudo pacman -R qr-handler && ./bin/omarchy-icons remove`.
+- **Uninstall** with
+  `sudo pacman -R qr-handler && ./bin/omarchy-icons remove && ./bin/omarchy-menu remove`.
 - **Install for your user** with `./install.sh` if you already have the
   dependencies or prefer to keep the app under `~/.local`. Run the same
   script again to update, and `./uninstall.sh` to remove it.
@@ -46,7 +47,8 @@ from the plugin's checkout with `./bin/install`. To update, run
 `omarchy plugin update dataforxyz.qr-handler`, then right-click the button.
 
 To remove everything, run `sudo pacman -R qr-handler`, then
-`~/.config/omarchy/plugins/dataforxyz.qr-handler/bin/omarchy-icons remove`, then
+`~/.config/omarchy/plugins/dataforxyz.qr-handler/bin/omarchy-icons remove` and
+`~/.config/omarchy/plugins/dataforxyz.qr-handler/bin/omarchy-menu remove`, then
 `omarchy plugin remove dataforxyz.qr-handler`.
 
 ## Use QR Handler
@@ -101,9 +103,14 @@ Single-letter shortcuts work outside text fields.
 
 ### Omarchy launcher triggers
 
-Add the entries from [omarchy-menu.jsonc](omarchy-menu.jsonc) to your
-`~/.config/omarchy/extensions/omarchy-menu.jsonc` to search for these actions
-from **Super+Space**.
+The installers add these actions to the Omarchy menu under **Super+Space ›
+Trigger › QR Handler**, and they are searchable from Super+Space. The rows from
+[omarchy-menu.jsonc](omarchy-menu.jsonc) go between marker comments in
+`~/.config/omarchy/extensions/omarchy-menu.jsonc`. Updates replace only that
+block and uninstall removes it. If you already copied the rows in yourself,
+the installer leaves them alone, and it leaves files it cannot edit safely
+unchanged with a note. The rows hide themselves while `qr-handler` is not
+installed.
 
 | Trigger | Opens directly to |
 | --- | --- |
@@ -123,6 +130,8 @@ for script in qr-handler install.sh uninstall.sh bin/build bin/install bin/omarc
 done
 python3 tests/test_networkmanager.py
 python3 tests/test_camera.py
+perl -c bin/omarchy-menu
+python3 tests/test_omarchy_menu.py
 xmllint --noout icons/*/*.svg.tpl
 omarchy plugin validate .
 ```

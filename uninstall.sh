@@ -44,6 +44,7 @@ if [[ -f "$LIB/legacy" ]] && \
 fi
 rmdir "$LIB" 2>/dev/null || true
 "$ROOT/bin/omarchy-icons" remove
+[[ ${QR_HANDLER_KEEP_MENU:-} == 1 ]] || "$ROOT/bin/omarchy-menu" remove || true
 
 command -v update-desktop-database >/dev/null 2>&1 && \
   update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true

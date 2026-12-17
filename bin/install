@@ -23,5 +23,7 @@ install -m644 "$ROOT/pkgbuild/PKGBUILD" "$package_dir/PKGBUILD"
 
 cd "$package_dir"
 makepkg --syncdeps --install --force --noconfirm
-"$ROOT/uninstall.sh"
+# Keep the menu rows: the next step replaces them in place.
+QR_HANDLER_KEEP_MENU=1 "$ROOT/uninstall.sh"
 "$ROOT/bin/omarchy-icons" install
+"$ROOT/bin/omarchy-menu" install || true
