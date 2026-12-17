@@ -17,6 +17,13 @@ name=pathlib.Path(sys.argv[0]).name
 args=sys.argv[1:]
 with open(os.environ['AUDIT_LOG'],'a') as f:
  f.write(json.dumps([name,*args])+'\\n')
+ if name=='app':
+  f.write(json.dumps(['app-stdin', sys.stdin.read()])+'\\n')
+  f.write(json.dumps(['app-env', *os.environ.values()])+'\\n')
+if name=='app' and os.environ.get('APP_FAIL'):
+ sys.stderr.write(os.environ['APP_FAIL']+'\\n'); sys.exit(1)
+if name=='app' and os.environ.get('APP_NOTE'):
+ sys.stderr.write(os.environ['APP_NOTE']+'\\n')
 if name=='nmcli':
  if 'status' in args:
   if os.environ.get('LC_ALL') != 'C': sys.exit(5)
@@ -59,11 +66,11 @@ with tempfile.TemporaryDirectory(prefix='desktop-sweep-') as directory:
     stubs.mkdir()
     log = root / 'calls.jsonl'
     output = root / 'output.txt'
-    for name in ['nmcli', 'notify-send', 'omarchy', 'qrencode', 'imv']:
+    for name in ['nmcli', 'notify-send', 'omarchy', 'qrencode', 'imv', 'wl-copy', 'app']:
         p = stubs / name
         p.write_text(STUB)
         p.chmod(0o755)
-    env = dict(os.environ, PATH=f'{stubs}:' + os.environ['PATH'],
+    env = dict(os.environ, PATH=f'{stubs}:' + os.environ['PATH'], QR_HANDLER_APP=str(stubs / 'app'),
                AUDIT_LOG=str(log), AUDIT_OUTPUT=str(output))
 
     def shell(code, **extra):
@@ -110,22 +117,62 @@ with tempfile.TemporaryDirectory(prefix='desktop-sweep-') as directory:
     assert all(c[-1] == 'saved-wifi' for c in calls)
     ok('Saved Wi-Fi listing excludes active and wired profiles and shares only the selected profile')
 
-    calls = shell("connect_from_qr 'wifi:T:WPA;S:Coffee\\; Room\\:5G;P:synthetic\\;secret\\:1;H:true;;'")
-    connects = [c for c in calls if c[0] == 'nmcli' and 'connect' in c]
-    assert connects == [['nmcli', '--wait', '25', 'device', 'wifi', 'connect',
-                         'Coffee; Room:5G', 'ifname', 'wlp3', 'hidden', 'yes',
-                         'password', 'synthetic;secret:1']], connects
-    calls = shell("connect_from_qr 'WIFI:T:nopass;S:Coffee\\; Room\\:5G;;'")
-    assert not any('password' in c for c in calls if c[0] == 'nmcli')
-    calls = shell("printf '%s' 'WIFI:T:WPA;S:Coffee\\;P:decoy;P:real;H:true;;' | window_join",
-                  NM_SSID='Coffee;P:decoy')
-    connects = [c for c in calls if c[0] == 'nmcli' and 'connect' in c]
-    assert len(connects) == 1 and connects[0][-2:] == ['password', 'real'], connects
-    ok('QR joining preserves escaped SSID/password, lowercase prefix, hidden flag and open-network behavior (NM mocked)')
+    secret = 'synthetic;secret:1'
+    wpa_qr = 'WIFI:T:WPA;S:Coffee\\; Room\\:5G;P:synthetic\\;secret\\:1;H:true;;'
+
+    def no_secret_in_argv(calls, value=secret):
+        assert not any(value in a for c in calls if not c[0].startswith('app-') for a in c), calls
+
+    def app_calls(calls):
+        return [c for c in calls if c[0] == 'app']
+
+    calls = shell(f"connect_from_qr '{wpa_qr}'")
+    no_secret_in_argv(calls)
+    assert app_calls(calls) == [['app', '_wifi-join']], calls
+    assert ['app-stdin', wpa_qr] in calls
+    assert not [c for c in calls if c[0] == 'nmcli'], calls
+    assert ['notify-send', '-a', 'QR Handler', '-u', 'normal', '✅ Connected to “Coffee; Room:5G”',
+            "You're online."] in calls
+    ok('QR joining hands the QR to the app on stdin, never in arguments')
+
+    calls = shell(f"connect_from_qr '{wpa_qr}' || true", APP_FAIL='Check the Wi-Fi password and try again.')
+    no_secret_in_argv(calls)
+    assert ['notify-send', '-a', 'QR Handler', '-u', 'critical', '❌ Could not connect to “Coffee; Room:5G”',
+            'Check the Wi-Fi password and try again.'] in calls, calls
+    calls = shell(f"connect_from_qr '{wpa_qr}'", APP_NOTE='Connected, but the Wi-Fi network could not be saved.')
+    assert ['notify-send', '-a', 'QR Handler', '-u', 'normal', '✅ Connected to “Coffee; Room:5G”',
+            'Connected, but the Wi-Fi network could not be saved.'] in calls, calls
+    ok("QR joining reports the app's errors and notes")
+
+    scan = f"decode_camera() {{ printf '%s' '{wpa_qr}'; }}; "
+    # Inherited exports of the script's variable names, and an inherited allexport.
+    inherited = [dict(d='inherited', data='inherited', **{'pass': 'p', 'payload': 'y'}),
+                 dict(SHELLOPTS='allexport')]
+    for code in [f"connect_from_qr '{wpa_qr}'", scan + 'action_scan_camera']:
+        for extra in inherited:
+            calls = shell(code, **extra)
+            no_secret_in_argv(calls)
+            [leaked] = [c for c in calls if c[0] == 'app-env']
+            # Report only the leaked values: the rest of the environment may hold secrets.
+            assert not [v for v in leaked[1:] if secret in v or 'Coffee' in v], 'QR leaked into the environment'
+    calls = shell(scan + 'action_inspect_camera', d='inherited')
+    no_secret_in_argv(calls)
+    calls = shell(f"inspect_data '{wpa_qr}'", data='inherited')
+    no_secret_in_argv(calls)
+    calls = shell("inspect_data 'otpauth://totp/x?secret=ABCDEF'")
+    no_secret_in_argv(calls, 'ABCDEF')
+    ok('Exported variable names and inspect notifications do not leak QR secrets')
+
+    calls = shell("connect_from_qr 'https://example.com'")
+    assert not app_calls(calls)
+    calls = shell("connect_from_qr 'WIFI:T:WPA;P:x;;' || true")
+    assert not app_calls(calls)
+    ok('Non-Wi-Fi and nameless Wi-Fi QRs never reach the joiner')
 
     images = root / 'images'
     images.mkdir()
-    shell('render_qr "Test QR" "Test" ""; wait', TMPDIR=str(images))
+    calls = shell('render_qr "WIFI:S:x;P:render-secret;;" "Test" ""; wait', TMPDIR=str(images))
     assert not list(images.iterdir())
+    no_secret_in_argv(calls, 'render-secret')
     ok('Generated QR image is removed when its viewer exits')
 

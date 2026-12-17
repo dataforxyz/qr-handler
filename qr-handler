@@ -5,6 +5,15 @@
 #   deps: omarchy-menu-select, omarchy-menu-input, nmcli, qrencode, grim, slurp, zbar (zbarimg), imv,
 #         wl-clipboard, notify-send
 set -uo pipefail
+# Keep QR secrets out of child processes' environments. An inherited allexport
+# (SHELLOPTS) would export every assignment, and a local inherits the export of
+# a same-named environment variable. This script's variables are lowercase, so
+# stop exporting lowercase names (proxy settings excepted).
+set +o allexport
+for name in $(compgen -e); do
+  [[ $name == *[[:lower:]]* && ${name,,} != *_proxy ]] && export -n "$name"
+done
+unset -v name
 
 # ---- small helpers ----------------------------------------------------------
 
@@ -44,13 +53,31 @@ current_ssid() { # dev
   nmcli --escape no --get-values 802-11-wireless.ssid connection show uuid "$uuid" 2>/dev/null
 }
 
-wait_for_ssid() { # dev ssid [timeout-seconds]
-  local dev="$1" expected="$2" timeout="${3:-15}" i
-  for ((i = 0; i < timeout; i++)); do
-    [[ "$(current_ssid "$dev")" == "$expected" ]] && return 0
-    sleep 1
+# Fill the named associative array with UUID -> SSID for the given profiles.
+wifi_profile_ssids() { # array-name uuid...
+  local -n into=$1
+  shift
+  local -a ids=("$@") query=()
+  local details line key value uuid start
+  # A bounded batch avoids a process per profile and keeps arguments within OS limits.
+  for ((start = 0; start < ${#ids[@]}; start += 256)); do
+    query=()
+    for uuid in "${ids[@]:start:256}"; do
+      query+=(uuid "$uuid")
+    done
+    details=$(LC_ALL=C nmcli -t --escape no -f connection.uuid,802-11-wireless.ssid \
+      connection show "${query[@]}" 2>/dev/null)
+    uuid=""
+    while IFS= read -r line; do
+      key=${line%%:*} value=${line#*:}
+      case $key in
+        connection.uuid) uuid=$value ;;
+        802-11-wireless.ssid)
+          [[ -n $uuid && -n $value && $value != -- ]] && into["$uuid"]=$value
+          ;;
+      esac
+    done <<<"$details"
   done
-  [[ "$(current_ssid "$dev")" == "$expected" ]]
 }
 
 # Escape a value for the WIFI: QR payload (spec: backslash-escape \ ; , : " )
@@ -95,7 +122,8 @@ render_qr() { # payload title caption [copy_text] [notification_body]
   local -a generated=()
   qr=$(mktemp --suffix=.png)
   generated+=("$qr")
-  if ! qrencode -o "$qr" -s 12 -m 2 "$payload"; then
+  # Pass the payload and caption on stdin: Wi-Fi ones carry the password.
+  if ! printf '%s' "$payload" | qrencode -o "$qr" -s 12 -m 2; then
     rm -f -- "$qr"; note "Could not generate QR code"; return 1
   fi
 
@@ -110,8 +138,8 @@ render_qr() { # payload title caption [copy_text] [notification_body]
     generated+=("$txt" "$cap")
     # Render the caption auto-sized (no clipping), then stack it under the QR
     # on a canvas as wide as whichever is wider — both stay centered.
-    if "$IM" -background white -fill black "${fontargs[@]}" -pointsize 26 \
-         label:"$caption" -bordercolor white -border 6x10 "$txt" 2>/dev/null \
+    if printf '%s' "$caption" | "$IM" -background white -fill black "${fontargs[@]}" -pointsize 26 \
+         label:@- -bordercolor white -border 6x10 "$txt" 2>/dev/null \
        && "$IM" "$qr" "$txt" -background white -gravity center -append \
          -bordercolor white -border 20 "$cap" 2>/dev/null; then
       final="$cap"
@@ -321,9 +349,11 @@ action_create() {
   esac
 }
 
-# Take a decoded QR payload and join the Wi-Fi network it describes (NetworkManager).
+# Take a decoded QR payload and join the Wi-Fi network it describes. The app
+# binary joins through NetworkManager's library and reads the QR on stdin, so
+# the password never appears in a command line.
 connect_from_qr() { # data
-  local data="$1" ssid pass enc dev attempt hidden max_attempts=3
+  local data="$1" ssid app error online="You're online."
   [[ -z $data ]] && return 1
 
   # Not a Wi-Fi QR? Just surface the decoded text.
@@ -334,39 +364,17 @@ connect_from_qr() { # data
   fi
 
   ssid=$(qr_field "$data" S)
-  pass=$(qr_field "$data" P)
-  enc=$(qr_field "$data" T)
   [[ -z $ssid ]] && { note "Couldn't parse Wi-Fi QR" "No network name was found."; return 1; }
-  hidden=$(qr_field "$data" H)
-  if [[ -n $enc && ${enc^^} != WPA && ${enc^^} != WEP && ${enc^^} != SAE && ${enc,,} != nopass ]]; then
-    note "Unsupported Wi-Fi QR security" "Use the network settings for this Wi-Fi type."; return 1
+  app=${QR_HANDLER_APP:-}
+  [[ -n $app ]] || app="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/build/qr-handler"
+  [[ -x $app ]] || app=$(command -v qr-handler || true)
+  note "Connecting to “$ssid”…"
+  if error=$(printf '%s' "$data" | "$app" _wifi-join 2>&1 >/dev/null); then
+    notify-send -a "QR Handler" -u normal "✅ Connected to “$ssid”" "${error:-$online}"
+    return 0
   fi
-
-  dev=$(wifi_device)
-  [[ -z $dev ]] && { note "No Wi-Fi device found"; return 1; }
-
-  for ((attempt = 1; attempt <= max_attempts; attempt++)); do
-    note "Connecting to “$ssid”…" "Attempt $attempt of $max_attempts"
-
-    # Refresh NetworkManager's scan cache, then let it activate the profile.
-    nmcli --wait 10 device wifi rescan ifname "$dev" >/dev/null 2>&1
-    local args=(--wait 25 device wifi connect "$ssid" ifname "$dev")
-    [[ ${hidden,,} == true ]] && args+=(hidden yes)
-    if [[ -n $pass && ${enc,,} != nopass ]]; then
-      args+=(password "$pass")
-    fi
-    nmcli "${args[@]}" >/dev/null 2>&1
-
-    # Do not rapidly stack connect commands: allow this association attempt to
-    # finish, while returning immediately as soon as the target SSID connects.
-    if wait_for_ssid "$dev" "$ssid" 8; then
-      notify-send -a "QR Handler" -u normal "✅ Connected to “$ssid”" "You're online."
-      return 0
-    fi
-  done
-
   notify-send -a "QR Handler" -u critical "❌ Could not connect to “$ssid”" \
-    "All $max_attempts attempts failed. Check the password and signal, then try again."
+    "${error:-Check the password and signal, then try again.}"
   return 1
 }
 
@@ -376,7 +384,7 @@ action_scan_screen() { local d; d=$(decode_region) || exit 0; connect_from_qr "$
 # Read a QR and ONLY report what it is + a suggested action. Nothing is run,
 # nothing is connected — just decode, copy to clipboard, and advise.
 inspect_data() { # data
-  local data="$1" kind suggest
+  local data="$1" kind suggest shown
   [[ -z $data ]] && return 1
 
   case "${data^^}" in
@@ -397,9 +405,9 @@ inspect_data() { # data
   esac
 
   printf '%s' "$data" | wl-copy
-  note "$kind (copied to clipboard)" "$data
-
-💡 $suggest"
+  # Wi-Fi and 2FA codes carry secrets: keep them out of notifications.
+  case "${data^^}" in WIFI:*|OTPAUTH:*) shown="" ;; *) shown="$data"$'\n\n' ;; esac
+  note "$kind (copied to clipboard)" "$shown💡 $suggest"
 }
 
 action_inspect_camera() { local d; d=$(decode_camera) || exit 0; inspect_data "$d"; }
@@ -556,8 +564,8 @@ window_share() {
 }
 
 window_saved_wifi() {
-  local profiles active uuid type ssid name details key value start
-  local -a ids=() query=()
+  local profiles active uuid type ssid name
+  local -a ids=()
   local -A names=() active_ids=() ssids=()
   command -v nmcli >/dev/null || { printf '%s\n' "Install NetworkManager to share Wi-Fi." >&2; return 1; }
   profiles=$(LC_ALL=C nmcli -t --escape no -f UUID,TYPE,NAME connection show --order name 2>/dev/null) || return 1
@@ -572,42 +580,13 @@ window_saved_wifi() {
     names["$uuid"]=$name
   done <<<"$profiles"
 
-  # A bounded batch avoids a process per profile and keeps arguments within OS limits.
-  for ((start = 0; start < ${#ids[@]}; start += 256)); do
-    query=()
-    for uuid in "${ids[@]:start:256}"; do
-      query+=(uuid "$uuid")
-    done
-    details=$(LC_ALL=C nmcli -t --escape no -f connection.uuid,802-11-wireless.ssid +      connection show "${query[@]}" 2>/dev/null)
-    uuid=""
-    while IFS=: read -r key value; do
-      case $key in
-        connection.uuid) uuid=$value ;;
-        802-11-wireless.ssid)
-          [[ -n $uuid && -n $value && $value != -- ]] && ssids["$uuid"]=$value
-          ;;
-      esac
-    done <<<"$details"
-  done
+  ((${#ids[@]})) && wifi_profile_ssids ssids "${ids[@]}"
   for uuid in "${ids[@]}"; do
     name=${names[$uuid]}
     ssid=${ssids[$uuid]:-$name}
     [[ -n $name && $name != "$ssid" ]] && ssid="$ssid ($name)"
     printf '%s\0' "$uuid" "$ssid"
   done
-}
-
-window_join() {
-  local data
-  IFS= read -r -d '' data || true
-  [[ ${data^^} == WIFI:* ]] || return 1
-  note() {
-    if [[ $1 == Connecting* ]]; then return; fi
-    printf '%s\n' "$@" >&2
-  }
-  notify-send() { :; }
-  command -v nmcli >/dev/null || { printf '%s\n' "Install NetworkManager to join Wi-Fi." >&2; return 1; }
-  connect_from_qr "$data"
 }
 
 # ---- menu -------------------------------------------------------------------
@@ -617,7 +596,7 @@ case "${1:-menu}" in
   _screen)        window_scan ;;
   _share)         window_share "${2:-}" ;;
   _saved_wifi)    window_saved_wifi ;;
-  _join)          window_join ;;
+  _wifi-join)     printf '%s\n' "Join Wi-Fi from the QR Handler app." >&2; exit 1 ;;
   share)          action_share ;;
   scan-camera)    action_scan_camera ;;
   scan-screen)    action_scan_screen ;;
