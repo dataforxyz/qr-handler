@@ -39,6 +39,7 @@ constexpr const char *SecuritySetting = NM_SETTING_WIRELESS_SECURITY_SETTING_NAM
 constexpr guint PollMs = 250;
 constexpr gint64 ScanTimeoutUs = 15 * G_USEC_PER_SEC;
 constexpr gint64 ActivateTimeoutUs = 60 * G_USEC_PER_SEC;
+constexpr guint StopTimeoutS = 30;
 
 struct WifiQr {
     std::string ssid;
@@ -116,6 +117,8 @@ struct Join {
     GMainLoop *loop = nullptr;
     NMClient *client = nullptr;
     std::vector<NMDeviceWifi *> devices; // referenced
+    std::vector<gint64> scanStart;       // LastScan of each device before our scan
+    std::vector<int> scanState;          // ScanPending, ScanReplied or ScanDone
     NMDeviceWifi *device = nullptr;      // one of devices
     NMAccessPoint *ap = nullptr;         // referenced; null for a hidden network NM cannot see
     NMActiveConnection *active = nullptr;
@@ -126,15 +129,16 @@ struct Join {
     bool activated = false;
     bool requested = false; // an activation request is in flight
     bool stopping = false;
+    bool deactivating = false;
     bool sawSsid = false;
-    int scansPending = 0;
-    gint64 lastScan = 0;
     gint64 deadline = 0;
     guint failReason = NM_DEVICE_STATE_REASON_NONE;
     gulong stateHandler = 0;
     int answers = 0;
     const char *error = nullptr;
 };
+
+enum { ScanPending, ScanReplied, ScanDone };
 
 Join *current = nullptr; // for the secret agent and signal handlers
 
@@ -154,15 +158,19 @@ const char *errorMessage(const GError *error)
 
 // ---- security --------------------------------------------------------------
 
+// Whether joining the AP takes a password or other credential. Enhanced Open
+// (OWE) encrypts without one, so it counts as open.
 bool apSecured(NMAccessPoint *ap)
 {
-    const auto flags = nm_access_point_get_flags(ap);
     const auto wpa = nm_access_point_get_wpa_flags(ap);
     const auto rsn = nm_access_point_get_rsn_flags(ap);
+    const auto keys = wpa | rsn;
     const auto owe = NM_802_11_AP_SEC_KEY_MGMT_OWE | NM_802_11_AP_SEC_KEY_MGMT_OWE_TM;
-    return (flags & NM_802_11_AP_FLAGS_PRIVACY)
-           || (wpa != NM_802_11_AP_SEC_NONE && !(wpa & owe))
-           || (rsn != NM_802_11_AP_SEC_NONE && !(rsn & owe));
+    const auto credentials = NM_802_11_AP_SEC_KEY_MGMT_PSK | NM_802_11_AP_SEC_KEY_MGMT_SAE
+                             | NM_802_11_AP_SEC_KEY_MGMT_802_1X | NM_802_11_AP_SEC_KEY_MGMT_EAP_SUITE_B_192;
+    if ((keys & owe) && !(keys & credentials))
+        return false;
+    return (nm_access_point_get_flags(ap) & NM_802_11_AP_FLAGS_PRIVACY) || keys != NM_802_11_AP_SEC_NONE;
 }
 
 bool apWep(NMAccessPoint *ap)
@@ -186,7 +194,8 @@ bool wantsPassword(const Join *join)
 }
 
 // Whether an AP can be joined with the QR: an open QR needs an open (or OWE)
-// AP, WEP needs WEP, and WPA/SAE need WPA-Personal or WPA3-Personal.
+// AP, WEP needs WEP, WPA needs WPA-Personal or WPA3-Personal, and SAE needs
+// WPA3-Personal.
 bool apFitsQr(NMAccessPoint *ap, const WifiQr &qr)
 {
     const std::string type = lower(qr.type);
@@ -194,9 +203,32 @@ bool apFitsQr(NMAccessPoint *ap, const WifiQr &qr)
         return !apSecured(ap);
     if (type == "wep")
         return apWep(ap);
-    if (type == "wpa" || type == "sae")
+    if (type == "sae")
+        return nm_access_point_get_rsn_flags(ap) & NM_802_11_AP_SEC_KEY_MGMT_SAE;
+    if (type == "wpa")
         return apPersonal(ap);
     return apWep(ap) || apPersonal(ap);
+}
+
+// The same check for a saved profile of a hidden network NetworkManager cannot
+// see: a client (not hotspot) profile whose security fits the QR.
+bool profileFitsQr(NMConnection *connection, const WifiQr &qr)
+{
+    NMSettingWireless *wireless = nm_connection_get_setting_wireless(connection);
+    const char *mode = wireless ? nm_setting_wireless_get_mode(wireless) : nullptr;
+    if (!wireless || (mode && g_strcmp0(mode, NM_SETTING_WIRELESS_MODE_INFRA) != 0))
+        return false;
+    auto *security = nm_connection_get_setting_wireless_security(connection);
+    const char *keyMgmt = security ? nm_setting_wireless_security_get_key_mgmt(security) : nullptr;
+    const std::string key = keyMgmt ? keyMgmt : "";
+    const std::string type = lower(qr.type);
+    if (type == "nopass" || (type.empty() && qr.password.empty()))
+        return key.empty() || key == "owe";
+    if (type == "wep")
+        return key == "none";
+    if (type == "wpa" || type == "sae")
+        return key == "wpa-psk" || key == "sae";
+    return key == "none" || key == "wpa-psk" || key == "sae";
 }
 
 // Put the QR password in the connection the way `nmcli device wifi connect
@@ -259,16 +291,25 @@ void agentGetSecrets(NMSecretAgentOld *agent, NMConnection *connection, const ch
 
 void agentCancel(NMSecretAgentOld *, const char *, const char *) {}
 
+// This agent stores nothing. Decline saves and deletes so NetworkManager hands
+// them to the user's real agent (a keyring) instead of stopping here.
+GError *notStored()
+{
+    return g_error_new_literal(NM_SECRET_AGENT_ERROR, NM_SECRET_AGENT_ERROR_FAILED, "Not stored by this agent");
+}
+
 void agentSave(NMSecretAgentOld *agent, NMConnection *connection, const char *,
                NMSecretAgentOldSaveSecretsFunc callback, gpointer data)
 {
-    callback(agent, connection, nullptr, data);
+    g_autoptr(GError) error = notStored();
+    callback(agent, connection, error, data);
 }
 
 void agentDelete(NMSecretAgentOld *agent, NMConnection *connection, const char *,
                  NMSecretAgentOldDeleteSecretsFunc callback, gpointer data)
 {
-    callback(agent, connection, nullptr, data);
+    g_autoptr(GError) error = notStored();
+    callback(agent, connection, error, data);
 }
 
 void qr_agent_init(QrAgent *) {}
@@ -348,6 +389,8 @@ void deviceStateChanged(NMDevice *, guint state, guint, guint reason, gpointer d
 gboolean watchActivation(gpointer data)
 {
     auto *join = static_cast<Join *>(data);
+    if (join->stopping)
+        return G_SOURCE_REMOVE; // never save a join that is being stopped
     const auto state = nm_active_connection_get_state(join->active);
     if (state == NM_ACTIVE_CONNECTION_STATE_ACTIVATED) {
         join->activated = true;
@@ -374,7 +417,7 @@ void activated(GObject *, GAsyncResult *result, gpointer data)
         ? nm_client_add_and_activate_connection2_finish(join->client, result, nullptr, &error)
         : nm_client_activate_connection_finish(join->client, result, &error);
     if (join->stopping) {
-        stopActivation(join, join->error);
+        stopActivation(join, nullptr);
         return;
     }
     if (!join->active) {
@@ -394,20 +437,32 @@ void deactivated(GObject *source, GAsyncResult *result, gpointer data)
     g_main_loop_quit(static_cast<Join *>(data)->loop);
 }
 
+gboolean giveUp(gpointer data)
+{
+    g_main_loop_quit(static_cast<Join *>(data)->loop);
+    return G_SOURCE_REMOVE;
+}
+
 // Give up on a join that has not connected, so NetworkManager does not keep
-// trying in the background (a volatile profile is then removed with it).
+// trying in the background (a volatile profile is then removed with it). Once
+// connected, the join is done and only saving remains, so let that finish.
 void stopActivation(Join *join, const char *error)
 {
-    join->error = error;
-    if (join->requested) {
-        // Wait for the request, then stop what it started.
-        join->stopping = true;
+    if (join->activated)
         return;
+    if (!join->stopping) {
+        join->stopping = true;
+        join->error = error;
+        g_timeout_add_seconds(StopTimeoutS, giveUp, join);
     }
-    if (join->active && !join->activated)
+    if (join->requested || join->deactivating)
+        return; // activated() calls back here once the request is answered
+    if (join->active) {
+        join->deactivating = true;
         nm_client_deactivate_connection_async(join->client, join->active, nullptr, deactivated, join);
-    else
+    } else {
         g_main_loop_quit(join->loop);
+    }
 }
 
 gboolean stopped(gpointer data)
@@ -441,12 +496,13 @@ bool profileFits(Join *join, NMConnection *connection)
 {
     if (join->ap)
         return nm_access_point_connection_valid(join->ap, connection);
-    // A hidden network NetworkManager cannot see: match the saved SSID.
+    // A hidden network NetworkManager cannot see: match the saved SSID, mode and
+    // security instead.
     NMSettingWireless *wireless = nm_connection_get_setting_wireless(connection);
     GBytes *ssid = wireless ? nm_setting_wireless_get_ssid(wireless) : nullptr;
     gsize size = 0;
     const auto *bytes = ssid ? static_cast<const char *>(g_bytes_get_data(ssid, &size)) : nullptr;
-    return bytes && std::string(bytes, size) == join->qr.ssid;
+    return bytes && std::string(bytes, size) == join->qr.ssid && profileFitsQr(connection, join->qr);
 }
 
 void connect(Join *join)
@@ -522,6 +578,19 @@ NMAccessPoint *findAp(Join *join, NMDeviceWifi *device)
     return best;
 }
 
+// NetworkManager answers a scan request once the scan is queued; the scan is
+// done when the adapter's LastScan moves on.
+bool scansFinished(Join *join)
+{
+    for (size_t i = 0; i < join->devices.size(); ++i) {
+        if (join->scanState[i] == ScanReplied && nm_device_wifi_get_last_scan(join->devices[i]) != join->scanStart[i])
+            join->scanState[i] = ScanDone;
+        if (join->scanState[i] != ScanDone)
+            return false;
+    }
+    return true;
+}
+
 gboolean waitForAp(gpointer data)
 {
     auto *join = static_cast<Join *>(data);
@@ -534,10 +603,8 @@ gboolean waitForAp(gpointer data)
         }
     }
     // Results can arrive after LastScan changes (iwd), so keep looking until the
-    // deadline. A hidden network that the scan did not reveal is joined by name.
-    const bool scanned =
-        join->scansPending == 0 || nm_device_wifi_get_last_scan(join->devices.front()) != join->lastScan;
-    if (g_get_monotonic_time() < join->deadline && !(join->qr.hidden && scanned))
+    // deadline. A hidden network that no adapter's scan revealed is joined by name.
+    if (g_get_monotonic_time() < join->deadline && !(join->qr.hidden && scansFinished(join)))
         return G_SOURCE_CONTINUE;
     if (join->qr.hidden && !join->sawSsid) {
         join->device = join->devices.front();
@@ -550,17 +617,21 @@ gboolean waitForAp(gpointer data)
 
 void scanRequested(GObject *source, GAsyncResult *result, gpointer data)
 {
-    // A refused scan (one just ran, or iwd declining a directed scan) still
-    // leaves the current results to look through.
-    nm_device_wifi_request_scan_finish(NM_DEVICE_WIFI(source), result, nullptr);
-    --static_cast<Join *>(data)->scansPending;
+    auto *join = static_cast<Join *>(data);
+    // A refused scan (one just ran, or iwd declining a directed scan) brings no
+    // new results, but leaves the current ones to look through.
+    const bool accepted = nm_device_wifi_request_scan_finish(NM_DEVICE_WIFI(source), result, nullptr);
+    for (size_t i = 0; i < join->devices.size(); ++i)
+        if (join->devices[i] == NM_DEVICE_WIFI(source))
+            join->scanState[i] = accepted ? ScanReplied : ScanDone;
 }
 
 void scan(Join *join)
 {
-    join->lastScan = nm_device_wifi_get_last_scan(join->devices.front());
     join->deadline = g_get_monotonic_time() + ScanTimeoutUs;
     for (NMDeviceWifi *device : join->devices) {
+        join->scanStart.push_back(nm_device_wifi_get_last_scan(device));
+        join->scanState.push_back(ScanPending);
         GVariantBuilder options;
         g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
         if (join->qr.hidden) {
@@ -571,7 +642,6 @@ void scan(Join *join)
                                                                           join->qr.ssid.size(), 1));
             g_variant_builder_add(&options, "{sv}", "ssids", g_variant_builder_end(&ssids));
         }
-        ++join->scansPending;
         nm_device_wifi_request_scan_options_async(device, g_variant_builder_end(&options), nullptr, scanRequested,
                                                   join);
     }
@@ -582,6 +652,8 @@ void scan(Join *join)
 
 int wifiJoinMain()
 {
+    // The app may exit before the join does; then the result has nowhere to go.
+    std::signal(SIGPIPE, SIG_IGN);
     std::string data{std::istreambuf_iterator<char>(std::cin), std::istreambuf_iterator<char>()};
     Join join;
     const bool parsed = parseWifiQr(data, join.qr);

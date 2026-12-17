@@ -5,9 +5,11 @@
 #   deps: omarchy-menu-select, omarchy-menu-input, nmcli, qrencode, grim, slurp, zbar (zbarimg), imv,
 #         wl-clipboard, notify-send
 set -uo pipefail
-# A local inherits the export of a same-named environment variable, which would
-# pass QR secrets to child processes. This script's variables are lowercase, so
+# Keep QR secrets out of child processes' environments. An inherited allexport
+# (SHELLOPTS) would export every assignment, and a local inherits the export of
+# a same-named environment variable. This script's variables are lowercase, so
 # stop exporting lowercase names (proxy settings excepted).
+set +o allexport
 for name in $(compgen -e); do
   [[ $name == *[[:lower:]]* && ${name,,} != *_proxy ]] && export -n "$name"
 done

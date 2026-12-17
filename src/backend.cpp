@@ -105,6 +105,13 @@ Backend::~Backend()
     if (activeProcess && activeProcess->state() != QProcess::NotRunning) {
         activeProcess->disconnect(this);
         stopProcess(activeProcess, SIGTERM);
+        if (activeProcess == joinProcess && !activeProcess->waitForFinished(500)) {
+            // A join that is stopping waits for NetworkManager to answer before
+            // it can cancel the connection. Leave it running (it ends on its own)
+            // rather than kill it and let NetworkManager keep connecting.
+            activeProcess->setParent(nullptr);
+            return;
+        }
         if (!activeProcess->waitForFinished(cameraProcess ? 2500 : 500)) {
             stopProcess(activeProcess, SIGKILL);
             activeProcess->waitForFinished(500);
@@ -560,7 +567,8 @@ void Backend::join()
         return;
     message = tr("Connecting through NetworkManager…");
     // The app joins in a child process of itself, reading the QR on stdin.
-    run(QCoreApplication::applicationFilePath(), {"_wifi-join"}, payload.toUtf8(), [this](int code, const QByteArray &, const QString &error) {
+    joinProcess = run(QCoreApplication::applicationFilePath(), {"_wifi-join"}, payload.toUtf8(), [this](int code, const QByteArray &, const QString &error) {
+        joinProcess = nullptr;
         finish(error.isEmpty() ? (code == 0 ? tr("Connected to Wi-Fi.") :
                                               tr("Could not connect to Wi-Fi.")) : helperStatus(error));
     });

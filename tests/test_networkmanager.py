@@ -145,12 +145,16 @@ with tempfile.TemporaryDirectory(prefix='desktop-sweep-') as directory:
     ok("QR joining reports the app's errors and notes")
 
     scan = f"decode_camera() {{ printf '%s' '{wpa_qr}'; }}; "
+    # Inherited exports of the script's variable names, and an inherited allexport.
+    inherited = [dict(d='inherited', data='inherited', **{'pass': 'p', 'payload': 'y'}),
+                 dict(SHELLOPTS='allexport')]
     for code in [f"connect_from_qr '{wpa_qr}'", scan + 'action_scan_camera']:
-        calls = shell(code, d='inherited', data='inherited', **{'pass': 'p', 'payload': 'y'})
-        no_secret_in_argv(calls)
-        [leaked] = [c for c in calls if c[0] == 'app-env']
-        # Report only the leaked values: the rest of the environment may hold secrets.
-        assert not [v for v in leaked[1:] if secret in v or 'Coffee' in v], 'QR leaked into the environment'
+        for extra in inherited:
+            calls = shell(code, **extra)
+            no_secret_in_argv(calls)
+            [leaked] = [c for c in calls if c[0] == 'app-env']
+            # Report only the leaked values: the rest of the environment may hold secrets.
+            assert not [v for v in leaked[1:] if secret in v or 'Coffee' in v], 'QR leaked into the environment'
     calls = shell(scan + 'action_inspect_camera', d='inherited')
     no_secret_in_argv(calls)
     calls = shell(f"inspect_data '{wpa_qr}'", data='inherited')
