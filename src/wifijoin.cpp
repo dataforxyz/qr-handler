@@ -127,7 +127,7 @@ struct Join {
     std::string agentPath;
     bool created = false;
     bool activated = false;
-    bool requested = false; // an activation request is in flight
+    bool requested = false; // a profile update or activation request is in flight
     bool stopping = false;
     bool deactivating = false;
     bool sawSsid = false;
@@ -456,7 +456,7 @@ void stopActivation(Join *join, const char *error)
         g_timeout_add_seconds(StopTimeoutS, giveUp, join);
     }
     if (join->requested || join->deactivating)
-        return; // activated() calls back here once the request is answered
+        return; // updated() or activated() calls back here once answered
     if (join->active) {
         join->deactivating = true;
         nm_client_deactivate_connection_async(join->client, join->active, nullptr, deactivated, join);
@@ -485,6 +485,11 @@ void updated(GObject *source, GAsyncResult *result, gpointer data)
     auto *join = static_cast<Join *>(data);
     g_autoptr(GError) error = nullptr;
     g_autoptr(GVariant) ret = nm_remote_connection_update2_finish(NM_REMOTE_CONNECTION(source), result, &error);
+    join->requested = false;
+    if (join->stopping) {
+        stopActivation(join, nullptr); // stopped before activating: nothing to undo
+        return;
+    }
     if (!ret) {
         finish(join, errorMessage(error));
         return;
@@ -530,6 +535,7 @@ void connect(Join *join)
         // one, and block autoconnect so the old secret is not retried meanwhile.
         g_autoptr(NMConnection) copy = nm_simple_connection_new_clone(NM_CONNECTION(existing));
         setPassword(join, copy, false);
+        join->requested = true; // a stop waits for this, then skips activating
         nm_remote_connection_update2(existing, nm_connection_to_dbus(copy, NM_CONNECTION_SERIALIZE_ALL),
                                      NM_SETTINGS_UPDATE2_FLAG_BLOCK_AUTOCONNECT, nullptr, nullptr, updated, join);
         return;
