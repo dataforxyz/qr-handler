@@ -8,8 +8,10 @@ import qs.Ui
 BarWidget {
   id: root
   moduleName: "dataforxyz.qr-handler"
-  implicitWidth: button.implicitWidth
-  implicitHeight: button.implicitHeight
+  readonly property bool showBarIcon: setting("showBarIcon", false)
+  visible: showBarIcon
+  implicitWidth: showBarIcon ? button.implicitWidth : 0
+  implicitHeight: showBarIcon ? button.implicitHeight : 0
 
   readonly property string setup: decodeURIComponent(String(Qt.resolvedUrl("../bin/plugin-setup")).replace(/^file:\/\//, ""))
   readonly property string setupCommand: "omarchy-launch-floating-terminal-with-presentation '"

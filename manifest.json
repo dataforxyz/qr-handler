@@ -16,6 +16,17 @@
   "barWidget": {
     "displayName": "QR Handler",
     "defaultSection": "tray",
-    "allowMultiple": false
+    "allowMultiple": false,
+    "defaults": {
+      "showBarIcon": false
+    },
+    "schema": [
+      {
+        "key": "showBarIcon",
+        "type": "boolean",
+        "label": "Show QR Handler icon in the bar",
+        "defaultValue": false
+      }
+    ]
   }
 }
