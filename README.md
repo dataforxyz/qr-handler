@@ -125,11 +125,12 @@ installed.
 ```bash
 ./bin/build
 ./build/qr-handler
-for script in qr-handler install.sh uninstall.sh bin/build bin/install bin/omarchy-icons bin/omarchy-menu bin/plugin-setup; do
+for script in qr-handler install.sh uninstall.sh bin/build bin/install bin/omarchy-icons bin/plugin-setup; do
   bash -n "$script" || break
 done
 python3 tests/test_networkmanager.py
 python3 tests/test_camera.py
+perl -c bin/omarchy-menu
 python3 tests/test_omarchy_menu.py
 xmllint --noout icons/*/*.svg.tpl
 omarchy plugin validate .

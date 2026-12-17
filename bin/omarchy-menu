@@ -1,136 +1,226 @@
-#!/usr/bin/env bash
+#!/usr/bin/env perl
 # Add or remove QR Handler's rows in the Omarchy menu (Super+Space > Trigger).
-# The rows live between two marker comments in the user's menu extension file,
-# so later installs replace them in place and uninstall removes only them.
-# Anything unexpected leaves the file alone and still exits 0, so installers
-# never stop half way because of the menu.
-set -euo pipefail
+#
+#   bin/omarchy-menu install|remove
+#
+# The rows from omarchy-menu.jsonc live between two marker comments in the
+# user's ~/.config/omarchy/extensions/omarchy-menu.jsonc. Install puts them
+# after the opening brace, or replaces an existing block in place; remove takes
+# out only that block. Every other byte of the file is kept. Anything
+# unexpected leaves the file alone with a note and still exits 0, so the
+# installers never stop half way because of the menu.
+use strict;
+use warnings;
+use Cwd qw(abs_path);
+use Fcntl qw(:flock);
+use File::Basename qw(dirname);
+use File::Path qw(make_path);
+use File::Temp qw(tempfile);
+use JSON::PP ();
 
-ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-MENU="${HOME}/.config/omarchy/extensions/omarchy-menu.jsonc"
-BEGIN='  // >>> qr-handler: added by the QR Handler installer, replaced on update'
-END='  // <<< qr-handler'
+my $BEGIN = '  // >>> qr-handler: added by the QR Handler installer, replaced on update';
+my $END = '  // <<< qr-handler';
+my $PARENT = 'trigger.qr-handler';
 
-case "${1:-}" in
-  install | remove) action=$1 ;;
-  *) echo "Usage: ${0##*/} install|remove" >&2; exit 2 ;;
-esac
+my $action = $ARGV[0] // '';
+if (@ARGV != 1 || ($action ne 'install' && $action ne 'remove')) {
+    print STDERR "Usage: omarchy-menu install|remove\n";
+    exit 2;
+}
+my $home = $ENV{HOME} // '';
+my $menu = "$home/.config/omarchy/extensions/omarchy-menu.jsonc";
+my $root = dirname(dirname(abs_path($0)));
+my $tmp;
 
-skip() { echo "Left $MENU alone: $1" >&2; exit 0; }
+sub leave {
+    unlink $tmp if defined $tmp;
+    print STDERR "Left $menu alone: $_[0]\n";
+    exit 0;
+}
 
-# Not Omarchy: nothing to do.
-[[ -d ${HOME}/.config/omarchy ]] || exit 0
-[[ $action == remove && ! -e $MENU && ! -L $MENU ]] && exit 0
-command -v perl >/dev/null && command -v jq >/dev/null && command -v flock >/dev/null ||
-  skip "perl, jq and flock are needed to edit it safely."
+sub slurp {
+    my ($path) = @_;
+    open my $fh, '<:raw', $path or return undef;
+    local $/;
+    my $text = <$fh>;
+    return defined $text ? $text : '';
+}
 
-# Edit through a symlink (dotfile managers), never replace it.
-target=$MENU
-if [[ -L $MENU ]]; then
-  target=$(readlink -e -- "$MENU") || skip "it is a broken or looping symlink."
-fi
-[[ ! -e $target || -f $target ]] || skip "it is not a regular file."
-[[ ! -e $target || -w $target ]] || skip "it is read-only."
-dir=$(dirname -- "$target")
-mkdir -p -- "$dir" 2>/dev/null || skip "its folder cannot be created."
-[[ -w $dir ]] || skip "its folder is read-only."
+# ---- reading the menu the way Omarchy does ----------------------------------
+# MenuModel.js drops whole-line // comments and trailing commas, then uses
+# JSON.parse; a blank result is an empty menu. JSON::PP is as strict as
+# JSON.parse (no NaN, no second value). Lines are handled one at a time, which
+# keeps long runs of blank lines fast and removes the same text.
+sub parse {
+    my ($text) = @_;
+    $text =~ s/^\xEF\xBB\xBF//;
+    my $kept = join '', grep { !m{^\s*//} } split /(?<=\n)/, $text;
+    $kept =~ s/,(\s*[}\]])/$1/g;
+    return {} if $kept !~ /\S/;
+    my $value = eval { JSON::PP->new->utf8->decode($kept) };
+    return ref $value eq 'HASH' ? $value : undef;
+}
 
-# One update at a time.
-exec 9<"$dir"
-flock -w 10 9 || skip "another update is still running."
+# ---- editing lines ------------------------------------------------------------
+# Lines keep their own endings, so mixed CRLF/LF files stay as they are.
+sub body {
+    my ($line) = @_;
+    $line =~ s/\r?\n\z//;
+    return $line;
+}
 
-work=$(mktemp -d) || skip "no temporary folder."
-trap 'rm -rf -- "$work"' EXIT
-current=$work/current
-if [[ -e $target ]]; then cp -- "$target" "$current"; else : >"$current"; fi
-grep -E '^[[:space:]]*"' "$ROOT/omarchy-menu.jsonc" | sed -E 's/,?[[:space:]]*$/,/' >"$work/rows"
+sub ending {
+    my ($line) = @_;
+    return $line =~ /(\r?\n)\z/ ? $1 : '';
+}
 
-# Rewrite the file's lines, keeping its BOM, line endings and final newline.
-# remove: drop the marked block. install: replace the block in place, or put
-# it right after the opening brace, or wrap it in braces in a comment-only file.
-edit() { # install|remove < file > file
-  perl -e '
-    use strict; use warnings;
-    my ($action, $begin, $end, $rows) = @ARGV;
-    local $/; my $text = <STDIN>; $text = "" unless defined $text;
-    my $bom = $text =~ s/^\xEF\xBB\xBF// ? "\xEF\xBB\xBF" : "";
-    my $eol = $text =~ /\r\n/ ? "\r\n" : "\n";
-    $text =~ s/\r\n/\n/g;
-    my @lines = split /\n/, $text, -1;
-    # Markers are short; skipping long lines keeps big files fast.
-    sub trim { my $s = shift; return "" if length $s > 200; $s =~ s/^\s+//; $s =~ s/\s+\z//; return $s }
-    my @b = grep { trim($lines[$_]) eq trim($begin) } 0 .. $#lines;
-    my @e = grep { trim($lines[$_]) eq trim($end) } 0 .. $#lines;
-    if (@b != @e || @b > 1 || (@b && $b[0] > $e[0])) {
-      print STDERR "its QR Handler markers are incomplete or out of order. Remove them by hand.\n";
-      exit 3;
-    }
-    open my $fh, "<", $rows or die; my @block = ($begin, split(/\n/, <$fh>), $end);
-    if ($action eq "remove") {
-      splice @lines, $b[0], $e[0] - $b[0] + 1 if @b;
+# Markers are short; skipping long lines keeps big files fast.
+sub marker {
+    my ($line, $marker) = @_;
+    my $text = body($line);
+    return 0 if length $text > 200;
+    $text =~ s/^\s+//;
+    $text =~ s/\s+\z//;
+    (my $want = $marker) =~ s/^\s+//;
+    return $text eq $want;
+}
+
+sub rows {
+    my $text = slurp("$root/omarchy-menu.jsonc");
+    die "missing omarchy-menu.jsonc\n" unless defined $text;
+    my @rows = grep { /^\s*"/ } map { body($_) } split /(?<=\n)/, $text;
+    s/,?\s*\z/,/ for @rows;
+    return @rows;
+}
+
+sub edit {
+    my ($mode, $text) = @_;
+    my $bom = $text =~ s/^(\xEF\xBB\xBF)// ? $1 : '';
+    my @lines = split /(?<=\n)/, $text;
+    my @b = grep { marker($lines[$_], $BEGIN) } 0 .. $#lines;
+    my @e = grep { marker($lines[$_], $END) } 0 .. $#lines;
+    die "its QR Handler markers are incomplete or out of order. Remove them by hand.\n"
+        if @b != @e || @b > 1 || (@b && $b[0] > $e[0]);
+    my ($eol) = grep { $_ ne '' } map { ending($_) } @lines;
+    $eol //= "\n";
+    my @rows = rows();
+    my $block = sub { my ($e) = @_; map { "$_$e" } $BEGIN, @rows, $END };
+
+    if ($mode eq 'remove') {
+        splice @lines, $b[0], $e[0] - $b[0] + 1 if @b;
     } elsif (@b) {
-      splice @lines, $b[0], $e[0] - $b[0] + 1, @block;
+        # Same place, same line endings as the block it replaces.
+        my @new = $block->(ending($lines[$b[0]]) || $eol);
+        $new[-1] = $END . ending($lines[$e[0]]);
+        splice @lines, $b[0], $e[0] - $b[0] + 1, @new;
     } else {
-      my ($first) = grep { $lines[$_] !~ /^\s*(\/\/.*)?$/ } 0 .. $#lines;
-      if (!defined $first) {
-        # Only comments: Omarchy reads that as an empty menu.
-        my $newline = !@lines || $lines[-1] eq "";
-        pop @lines if @lines && $lines[-1] eq "";
-        push @lines, "{", @block, "}";
-        push @lines, "" if $newline;
-      } elsif ($lines[$first] =~ /^(\s*\{)(.*)$/) {
-        my ($open, $rest) = ($1, $2);
-        splice @lines, $first, 1, $open, @block, ($rest =~ /\S/ ? ("  " . ($rest =~ s/^\s+//r)) : ());
-      } else {
-        print STDERR "it does not start with an opening brace.\n";
-        exit 3;
-      }
+        my ($first) = grep { body($lines[$_]) !~ m{^\s*(//.*)?$} } 0 .. $#lines;
+        if (!defined $first) {
+            # Only comments: Omarchy reads that as an empty menu.
+            my $final = !@lines || ending($lines[-1]) ne '';
+            $lines[-1] .= $eol if @lines && !$final;
+            push @lines, "{$eol", $block->($eol), '}' . ($final ? $eol : '');
+        } elsif (body($lines[$first]) =~ /^(\s*\{)(\s*)$/) {
+            my $e = ending($lines[$first]) || $eol;
+            $lines[$first] .= $e if ending($lines[$first]) eq '';
+            splice @lines, $first + 1, 0, $block->($e);
+        } elsif (body($lines[$first]) =~ /^(\s*\{)(.*)$/) {
+            my ($open, $rest, $end) = ($1, $2, ending($lines[$first]));
+            my $e = $end || $eol;
+            splice @lines, $first, 1, "$open$e", $block->($e), "$rest$end";
+        } else {
+            die "it does not start with an opening brace.\n";
+        }
     }
-    print $bom, join($eol, @lines);
-  ' "$1" "$BEGIN" "$END" "$work/rows"
+    return $bom . join '', @lines;
 }
 
-# Parse the way the Omarchy menu does (MenuModel.js): drop whole-line //
-# comments and trailing commas, then read JSON. A blank result is an empty menu.
-parse() { # file > json
-  perl -0777 -pe 's/^\xEF\xBB\xBF//; s/^\s*\/\/[^\n]*(\n|$)//gm; s/,(\s*[}\]])/$1/g; $_ = "{}" unless /\S/' "$1" |
-    jq -ce 'if type == "object" then . else error("not an object") end' 2>/dev/null
+sub own_rows {
+    my ($parsed) = @_;
+    return grep { $_ eq $PARENT || index($_, "$PARENT.") == 0 } keys %$parsed;
 }
 
-parse "$current" >"$work/current.json" || skip "Omarchy cannot read it as it is. Fix it, then install again."
-if [[ $action == install ]] && jq -e 'has("items")' "$work/current.json" >/dev/null; then
-  skip "it uses an \"items\" wrapper. Add the rows from $ROOT/omarchy-menu.jsonc by hand."
-fi
+# ---- main -----------------------------------------------------------------------
 
-status=0
-edit remove <"$current" >"$work/rest" 2>"$work/error" || status=$?
-((status == 0)) || skip "$(<"$work/error")"
-result=$work/rest
-if [[ $action == install ]]; then
-  parse "$work/rest" >"$work/rest.json" || skip "Omarchy cannot read it without the QR Handler rows."
-  if jq -e 'keys | any(startswith("trigger.qr-handler"))' "$work/rest.json" >/dev/null; then
-    echo "Kept the QR Handler rows you added to $MENU yourself."
-  else
-    edit install <"$current" >"$work/new" 2>"$work/error" || status=$?
-    ((status == 0)) || skip "$(<"$work/error")"
-    result=$work/new
-  fi
-fi
+exit 0 unless -d "$home/.config/omarchy";
+exit 0 if $action eq 'remove' && !-e $menu && !-l $menu;
 
-parse "$result" >/dev/null || skip "the change would stop Omarchy reading it. Edit it by hand."
-cmp -s -- "$result" "$current" && exit 0
+# Edit through a symlink (dotfile managers); never replace the link itself.
+my $target = $menu;
+if (-l $menu) {
+    $target = abs_path($menu);
+    leave('it is a broken or looping symlink.') unless defined $target && -e $target;
+}
+leave('it is not a regular file.') if -e $target && !-f $target;
+my $dir = dirname($target);
+if (!-d $dir) {
+    eval { make_path($dir); 1 } or leave('its folder cannot be created.');
+}
+leave('its folder is read-only.') unless -w $dir && -x $dir;
 
-tmp=$(mktemp -- "$target.XXXXXX" 2>/dev/null) || skip "a temporary file could not be created next to it."
-cat -- "$result" >"$tmp"
-if [[ -e $target ]]; then chmod --reference="$target" -- "$tmp"; else chmod 644 -- "$tmp"; fi
-# Do not overwrite an edit saved while this ran.
-if ! cmp -s -- "$current" "$target" 2>/dev/null && [[ -e $target || -s $current ]]; then
-  rm -f -- "$tmp"
-  skip "it changed while QR Handler was updating it. Run the installer again."
-fi
-mv -f -- "$tmp" "$target"
-if [[ $action == install ]]; then
-  echo "Added QR Handler to the Omarchy menu: Super+Space > Trigger > QR Handler."
-else
-  echo "Removed QR Handler from the Omarchy menu."
-fi
+# One QR Handler update at a time.
+open my $lock, '<', $dir or leave('its folder cannot be locked.');
+my $locked = 0;
+for (1 .. 40) {
+    last if ($locked = flock $lock, LOCK_EX | LOCK_NB);
+    select undef, undef, undef, 0.25;
+}
+leave('another update is still running.') unless $locked;
+
+my $exists = -e $target;
+leave('it is read-only.') if $exists && !-w $target;
+my @before = $exists ? (lstat $target)[0, 1, 7, 9] : ();
+my $orig = $exists ? slurp($target) : '';
+leave('it cannot be read.') unless defined $orig;
+
+my $current = parse($orig);
+leave('Omarchy cannot read it as it is. Fix it, then install again.') unless $current;
+if ($action eq 'install' && ref $current->{items} eq 'HASH') {
+    leave(qq(it uses an "items" wrapper. Add the rows from $root/omarchy-menu.jsonc by hand.));
+}
+
+my $result = eval { edit('remove', $orig) } // leave($@ =~ s/\n\z//r);
+if ($action eq 'install') {
+    my $rest = parse($result) or leave('Omarchy cannot read it without the QR Handler rows.');
+    if (own_rows($rest)) {
+        print "Kept the QR Handler rows you added to $menu yourself.\n";
+    } else {
+        $result = eval { edit('install', $orig) } // leave($@ =~ s/\n\z//r);
+    }
+}
+exit 0 if $result eq $orig;
+leave('the change would stop Omarchy reading it. Edit it by hand.') unless parse($result);
+
+# Stage the new file next to the menu, then swap it in only if nobody else
+# changed the menu meanwhile.
+my $fh;
+($fh, $tmp) = eval { tempfile('.omarchy-menu.jsonc.XXXXXX', DIR => $dir) };
+leave('a temporary file could not be created next to it.') unless $fh;
+binmode $fh;
+print {$fh} $result or leave('the new menu could not be written.');
+close $fh or leave('the new menu could not be written.');
+chmod $exists ? (stat $target)[2] & 07777 : 0644, $tmp;
+
+my $changed = 'it changed while QR Handler was updating it. Run the installer again.';
+if (!$exists) {
+    # A hard link only succeeds if the menu still does not exist.
+    leave($changed) if -e $target || -l $target;
+    link $tmp, $target or leave($changed);
+    unlink $tmp;
+    undef $tmp;
+} else {
+    my @now = -l $target || !-f $target ? () : (lstat $target)[0, 1, 7, 9];
+    leave($changed) unless "@now" eq "@before" && (slurp($target) // "\0") eq $orig;
+    # Swap the files atomically, then check what came out: if an editor saved
+    # in the meantime, swap back so its version stays.
+    system('mv', '--exchange', '--', $tmp, $target) == 0 or leave('the new menu could not be put in place.');
+    if (-l $tmp || !-f $tmp || (slurp($tmp) // "\0") ne $orig) {
+        system('mv', '--exchange', '--', $tmp, $target);
+        leave($changed);
+    }
+    unlink $tmp;
+    undef $tmp;
+}
+print $action eq 'install'
+    ? "Added QR Handler to the Omarchy menu: Super+Space > Trigger > QR Handler.\n"
+    : "Removed QR Handler from the Omarchy menu.\n";

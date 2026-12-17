@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory(prefix='qr-menu-') as directory:
     parsed = menu(path.read_text())
     assert list(parsed) == ROWS + ['personal', 'personal.notes'], list(parsed)
     assert parsed['trigger.qr-handler.scan-camera']['action'] == 'qr-handler open scan-camera'
-    assert all(row['when'] == 'command -v qr-handler >/dev/null' for key, row in parsed.items() if key in ROWS)
+    assert all(row['when'] == '[ -x "$(command -v qr-handler)" ]' for key, row in parsed.items() if key in ROWS)
     assert path.stat().st_mode & 0o777 == 0o600
     run('remove')
     assert path.read_text() == original
@@ -123,6 +123,8 @@ with tempfile.TemporaryDirectory(prefix='qr-menu-') as directory:
         'items wrapper': '{\n  "items": {"mine": {}}\n}\n',
         'missing value': '{\n  "mine": \n}\n',
         'inline comment': '{\n  "mine": {} // note\n}\n',
+        'two objects': '{}\n{}\n',
+        'NaN': '{\n  "mine": {"value": NaN}\n}\n',
         'no brace': '"mine": {}\n',
     }
     for name, text in cases.items():
@@ -172,14 +174,47 @@ with tempfile.TemporaryDirectory(prefix='qr-menu-') as directory:
     assert path.read_text() == big and time.monotonic() - start < 5
     ok('Handles a 1 MB menu quickly')
 
-    # An edit saved while the helper runs (here, from a chmod stub) is kept.
+    # An edit saved just before the swap is kept: the helper swaps back.
     stubs = home / 'stubs'
     stubs.mkdir()
-    (stubs / 'chmod').write_text('#!/bin/sh\nprintf \'{\\n  "edited": {}\\n}\\n\' > "$EDITED"\nexec /usr/bin/chmod "$@"\n')
-    (stubs / 'chmod').chmod(0o755)
+    (stubs / 'mv').write_text('#!/bin/sh\nprintf \'{\\n  "edited": {}\\n}\\n\' > "$EDITED"\nexec /usr/bin/mv "$@"\n')
+    (stubs / 'mv').chmod(0o755)
     path.write_text(original)
     result = subprocess.run([str(HELPER), 'install'], env=dict(env, PATH=f'{stubs}:{env["PATH"]}', EDITED=str(path)),
                             capture_output=True, text=True, timeout=30, check=True)
     assert menu(path.read_text()) == {'edited': {}} and 'changed while' in result.stderr, result.stderr
-    assert not list(path.parent.glob('omarchy-menu.jsonc.*'))
+    assert not [f for f in path.parent.iterdir() if f.name != path.name], list(path.parent.iterdir())
     ok('Keeps an edit saved while it runs')
+
+    mixed = b'{\n  "mine": {}\r\n}\n'
+    unchanged(mixed, 'remove')
+    path.write_bytes(mixed)
+    run('install')
+    assert list(menu(path.read_bytes())) == ROWS + ['mine']
+    run('remove')
+    assert path.read_bytes() == mixed
+    ok('Leaves mixed line endings as they are')
+
+    for text in ['{\n  "trigger.qr-handler-settings": {"action":"other"}\n}\n',
+                 '{\n  "items": null,\n  "mine": {}\n}\n']:
+        path.write_text(text)
+        run('install')
+        assert set(ROWS) <= set(menu(path.read_text())), path.read_text()
+    ok('Installs next to a similarly named row and a flat menu with "items": null')
+
+    blank = '\n' * 100_000 + '{\n  "mine": {"action":"cat /tmp/notes"}\n}\n'
+    path.write_text(blank)
+    start = time.monotonic()
+    run('install')
+    run('remove')
+    assert path.read_text() == blank and time.monotonic() - start < 5
+    ok('Handles 100,000 blank lines quickly')
+
+    path.write_text(original)
+    path.parent.chmod(0o300)
+    try:
+        result = run('install')
+    finally:
+        path.parent.chmod(0o755)
+    assert path.read_text() == original and 'Left' in result.stderr
+    ok('Leaves a folder it cannot lock alone without failing')
