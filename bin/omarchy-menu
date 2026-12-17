@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# Add or remove QR Handler's rows in the Omarchy menu (Super+Space > Trigger).
+# The rows live between two marker comments in the user's menu extension file,
+# so later installs replace them in place and uninstall removes only them.
+# Anything unexpected leaves the file alone and still exits 0, so installers
+# never stop half way because of the menu.
+set -euo pipefail
+
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+MENU="${HOME}/.config/omarchy/extensions/omarchy-menu.jsonc"
+BEGIN='  // >>> qr-handler: added by the QR Handler installer, replaced on update'
+END='  // <<< qr-handler'
+
+case "${1:-}" in
+  install | remove) action=$1 ;;
+  *) echo "Usage: ${0##*/} install|remove" >&2; exit 2 ;;
+esac
+
+skip() { echo "Left $MENU alone: $1" >&2; exit 0; }
+
+# Not Omarchy: nothing to do.
+[[ -d ${HOME}/.config/omarchy ]] || exit 0
+[[ $action == remove && ! -e $MENU && ! -L $MENU ]] && exit 0
+command -v perl >/dev/null && command -v jq >/dev/null && command -v flock >/dev/null ||
+  skip "perl, jq and flock are needed to edit it safely."
+
+# Edit through a symlink (dotfile managers), never replace it.
+target=$MENU
+if [[ -L $MENU ]]; then
+  target=$(readlink -e -- "$MENU") || skip "it is a broken or looping symlink."
+fi
+[[ ! -e $target || -f $target ]] || skip "it is not a regular file."
+[[ ! -e $target || -w $target ]] || skip "it is read-only."
+dir=$(dirname -- "$target")
+mkdir -p -- "$dir" 2>/dev/null || skip "its folder cannot be created."
+[[ -w $dir ]] || skip "its folder is read-only."
+
+# One update at a time.
+exec 9<"$dir"
+flock -w 10 9 || skip "another update is still running."
+
+work=$(mktemp -d) || skip "no temporary folder."
+trap 'rm -rf -- "$work"' EXIT
+current=$work/current
+if [[ -e $target ]]; then cp -- "$target" "$current"; else : >"$current"; fi
+grep -E '^[[:space:]]*"' "$ROOT/omarchy-menu.jsonc" | sed -E 's/,?[[:space:]]*$/,/' >"$work/rows"
+
+# Rewrite the file's lines, keeping its BOM, line endings and final newline.
+# remove: drop the marked block. install: replace the block in place, or put
+# it right after the opening brace, or wrap it in braces in a comment-only file.
+edit() { # install|remove < file > file
+  perl -e '
+    use strict; use warnings;
+    my ($action, $begin, $end, $rows) = @ARGV;
+    local $/; my $text = <STDIN>; $text = "" unless defined $text;
+    my $bom = $text =~ s/^\xEF\xBB\xBF// ? "\xEF\xBB\xBF" : "";
+    my $eol = $text =~ /\r\n/ ? "\r\n" : "\n";
+    $text =~ s/\r\n/\n/g;
+    my @lines = split /\n/, $text, -1;
+    # Markers are short; skipping long lines keeps big files fast.
+    sub trim { my $s = shift; return "" if length $s > 200; $s =~ s/^\s+//; $s =~ s/\s+\z//; return $s }
+    my @b = grep { trim($lines[$_]) eq trim($begin) } 0 .. $#lines;
+    my @e = grep { trim($lines[$_]) eq trim($end) } 0 .. $#lines;
+    if (@b != @e || @b > 1 || (@b && $b[0] > $e[0])) {
+      print STDERR "its QR Handler markers are incomplete or out of order. Remove them by hand.\n";
+      exit 3;
+    }
+    open my $fh, "<", $rows or die; my @block = ($begin, split(/\n/, <$fh>), $end);
+    if ($action eq "remove") {
+      splice @lines, $b[0], $e[0] - $b[0] + 1 if @b;
+    } elsif (@b) {
+      splice @lines, $b[0], $e[0] - $b[0] + 1, @block;
+    } else {
+      my ($first) = grep { $lines[$_] !~ /^\s*(\/\/.*)?$/ } 0 .. $#lines;
+      if (!defined $first) {
+        # Only comments: Omarchy reads that as an empty menu.
+        my $newline = !@lines || $lines[-1] eq "";
+        pop @lines if @lines && $lines[-1] eq "";
+        push @lines, "{", @block, "}";
+        push @lines, "" if $newline;
+      } elsif ($lines[$first] =~ /^(\s*\{)(.*)$/) {
+        my ($open, $rest) = ($1, $2);
+        splice @lines, $first, 1, $open, @block, ($rest =~ /\S/ ? ("  " . ($rest =~ s/^\s+//r)) : ());
+      } else {
+        print STDERR "it does not start with an opening brace.\n";
+        exit 3;
+      }
+    }
+    print $bom, join($eol, @lines);
+  ' "$1" "$BEGIN" "$END" "$work/rows"
+}
+
+# Parse the way the Omarchy menu does (MenuModel.js): drop whole-line //
+# comments and trailing commas, then read JSON. A blank result is an empty menu.
+parse() { # file > json
+  perl -0777 -pe 's/^\xEF\xBB\xBF//; s/^\s*\/\/[^\n]*(\n|$)//gm; s/,(\s*[}\]])/$1/g; $_ = "{}" unless /\S/' "$1" |
+    jq -ce 'if type == "object" then . else error("not an object") end' 2>/dev/null
+}
+
+parse "$current" >"$work/current.json" || skip "Omarchy cannot read it as it is. Fix it, then install again."
+if [[ $action == install ]] && jq -e 'has("items")' "$work/current.json" >/dev/null; then
+  skip "it uses an \"items\" wrapper. Add the rows from $ROOT/omarchy-menu.jsonc by hand."
+fi
+
+status=0
+edit remove <"$current" >"$work/rest" 2>"$work/error" || status=$?
+((status == 0)) || skip "$(<"$work/error")"
+result=$work/rest
+if [[ $action == install ]]; then
+  parse "$work/rest" >"$work/rest.json" || skip "Omarchy cannot read it without the QR Handler rows."
+  if jq -e 'keys | any(startswith("trigger.qr-handler"))' "$work/rest.json" >/dev/null; then
+    echo "Kept the QR Handler rows you added to $MENU yourself."
+  else
+    edit install <"$current" >"$work/new" 2>"$work/error" || status=$?
+    ((status == 0)) || skip "$(<"$work/error")"
+    result=$work/new
+  fi
+fi
+
+parse "$result" >/dev/null || skip "the change would stop Omarchy reading it. Edit it by hand."
+cmp -s -- "$result" "$current" && exit 0
+
+tmp=$(mktemp -- "$target.XXXXXX" 2>/dev/null) || skip "a temporary file could not be created next to it."
+cat -- "$result" >"$tmp"
+if [[ -e $target ]]; then chmod --reference="$target" -- "$tmp"; else chmod 644 -- "$tmp"; fi
+# Do not overwrite an edit saved while this ran.
+if ! cmp -s -- "$current" "$target" 2>/dev/null && [[ -e $target || -s $current ]]; then
+  rm -f -- "$tmp"
+  skip "it changed while QR Handler was updating it. Run the installer again."
+fi
+mv -f -- "$tmp" "$target"
+if [[ $action == install ]]; then
+  echo "Added QR Handler to the Omarchy menu: Super+Space > Trigger > QR Handler."
+else
+  echo "Removed QR Handler from the Omarchy menu."
+fi

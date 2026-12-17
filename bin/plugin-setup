@@ -5,6 +5,7 @@ set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 
 echo "QR Handler will be built from $ROOT and installed as a system package,"
-echo "with any missing dependencies, a launcher entry, and an Omarchy themed icon."
+echo "with any missing dependencies, a launcher entry, an Omarchy themed icon, and"
+echo "QR Handler rows under Super+Space > Trigger."
 gum confirm "Install or update QR Handler?" || exit 130
 "$ROOT/bin/install"

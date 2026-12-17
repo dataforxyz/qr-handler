@@ -1,8 +1,8 @@
 {
-  "trigger.qr-handler": {"label":"QR Handler","icon":"󰐲"},
-  "trigger.qr-handler.share-wifi": {"label":"Share My Wi-Fi","icon":"󰖩","aliases":["share my wifi","wifi qr"],"action":"qr-handler open share-wifi"},
-  "trigger.qr-handler.saved-wifi": {"label":"Share Saved Wi-Fi","icon":"󰖩","aliases":["saved wifi qr","other wifi"],"action":"qr-handler open saved-wifi"},
-  "trigger.qr-handler.scan-camera": {"label":"Scan QR with Camera","icon":"󰄀","aliases":["scan qr camera"],"action":"qr-handler open scan-camera"},
-  "trigger.qr-handler.scan-screen": {"label":"Scan QR from Screen","icon":"󰐲","aliases":["scan qr screen"],"action":"qr-handler open scan-screen"},
-  "trigger.qr-handler.create": {"label":"Create QR Code","icon":"󰐲","aliases":["make qr","generate qr"],"action":"qr-handler open create"}
+  "trigger.qr-handler": {"label":"QR Handler","icon":"󰐲","when":"command -v qr-handler >/dev/null"},
+  "trigger.qr-handler.share-wifi": {"label":"Share My Wi-Fi","icon":"󰖩","when":"command -v qr-handler >/dev/null","aliases":["share my wifi","wifi qr"],"action":"qr-handler open share-wifi"},
+  "trigger.qr-handler.saved-wifi": {"label":"Share Saved Wi-Fi","icon":"󰖩","when":"command -v qr-handler >/dev/null","aliases":["saved wifi qr","other wifi"],"action":"qr-handler open saved-wifi"},
+  "trigger.qr-handler.scan-camera": {"label":"Scan QR with Camera","icon":"󰄀","when":"command -v qr-handler >/dev/null","aliases":["scan qr camera"],"action":"qr-handler open scan-camera"},
+  "trigger.qr-handler.scan-screen": {"label":"Scan QR from Screen","icon":"󰐲","when":"command -v qr-handler >/dev/null","aliases":["scan qr screen"],"action":"qr-handler open scan-screen"},
+  "trigger.qr-handler.create": {"label":"Create QR Code","icon":"󰐲","when":"command -v qr-handler >/dev/null","aliases":["make qr","generate qr"],"action":"qr-handler open create"}
 }
