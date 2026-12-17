@@ -20,12 +20,16 @@ def ok(name):
     print('PASS:', name, flush=True)
 
 
+# JavaScript's \s; its ^ with the m flag also matches after \r, U+2028 and U+2029.
+JS_SPACE = '\t\n\x0b\x0c\r \xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'
+
+
 def menu(raw):
     """Parse like the Omarchy menu's MenuModel.js stripJsonc + JSON.parse."""
     text = raw.decode() if isinstance(raw, bytes) else raw
     text = text.removeprefix('\ufeff')
-    text = re.sub(r'^\s*//[^\n]*(\n|$)', '', text, flags=re.M)
-    text = re.sub(r',(\s*[}\]])', r'\1', text)
+    text = re.sub(rf'(?:^|(?<=[\n\r\u2028\u2029]))[{JS_SPACE}]*//[^\n]*(?:\n|\Z)', '', text)
+    text = re.sub(rf',([{JS_SPACE}]*[}}\]])', r'\1', text)
     return json.loads(text) if text.strip() else {}
 
 
@@ -177,10 +181,13 @@ with tempfile.TemporaryDirectory(prefix='qr-menu-') as directory:
     # An edit saved just before the swap is kept: the helper swaps back.
     stubs = home / 'stubs'
     stubs.mkdir()
-    (stubs / 'mv').write_text('#!/bin/sh\nprintf \'{\\n  "edited": {}\\n}\\n\' > "$EDITED"\nexec /usr/bin/mv "$@"\n')
+    (stubs / 'mv').write_text('#!/bin/sh\n'
+                              'if [ ! -e "$MARK" ]; then : > "$MARK"; printf \'{\\n  "edited": {}\\n}\\n\' > "$EDITED"; fi\n'
+                              'exec /usr/bin/mv "$@"\n')
     (stubs / 'mv').chmod(0o755)
     path.write_text(original)
-    result = subprocess.run([str(HELPER), 'install'], env=dict(env, PATH=f'{stubs}:{env["PATH"]}', EDITED=str(path)),
+    result = subprocess.run([str(HELPER), 'install'],
+                            env=dict(env, PATH=f'{stubs}:{env["PATH"]}', EDITED=str(path), MARK=str(home / 'mark1')),
                             capture_output=True, text=True, timeout=30, check=True)
     assert menu(path.read_text()) == {'edited': {}} and 'changed while' in result.stderr, result.stderr
     assert not [f for f in path.parent.iterdir() if f.name != path.name], list(path.parent.iterdir())
@@ -218,3 +225,51 @@ with tempfile.TemporaryDirectory(prefix='qr-menu-') as directory:
         path.parent.chmod(0o755)
     assert path.read_text() == original and 'Left' in result.stderr
     ok('Leaves a folder it cannot lock alone without failing')
+
+    # Menus Omarchy reads that a stricter parser would refuse.
+    for text in ['{\n\u00a0 // pasted comment\n  "mine": {}\n}\n',
+                 '{\r  // after a bare carriage return\n  "mine": {}\n}\n',
+                 '{\n  "mine": {"label":"\\ud800"}\n}\n']:
+        path.write_bytes(text.encode())
+        run('install')
+        assert list(menu(path.read_bytes())) == ROWS + ['mine'], (text, path.read_bytes())
+        run('remove')
+        assert path.read_bytes() == text.encode()
+    ok('Reads menus the way Omarchy does: Unicode spaces, bare CR line starts, lone surrogates')
+
+    # A dotfile manager retargets the menu link while the helper waits for the lock.
+    import fcntl
+    old, new = home / 'dotfiles/old.jsonc', home / 'dotfiles/new.jsonc'
+    old.write_text(original)
+    new.write_text(original)
+    path.unlink()
+    path.symlink_to(old)
+    folder = os.open(old.parent, os.O_RDONLY)
+    fcntl.flock(folder, fcntl.LOCK_EX)
+    helper = subprocess.Popen([str(HELPER), 'install'], env=env, stderr=subprocess.PIPE, text=True)
+    time.sleep(0.5)
+    swap = home / '.config/omarchy/extensions/swap'
+    swap.symlink_to(new)
+    os.replace(swap, path)
+    fcntl.flock(folder, fcntl.LOCK_UN)
+    os.close(folder)
+    _, stderr = helper.communicate(timeout=30)
+    assert helper.returncode == 0 and 'changed while' in stderr, stderr
+    assert old.read_text() == original and new.read_text() == original
+    path.unlink()
+    ok('Leaves the menu alone when its symlink is retargeted while waiting')
+
+    # If swapping an edit back fails, the edit is kept next to the menu, not deleted.
+    (stubs / 'mv').write_text('#!/bin/sh\n'
+                              'if [ -e "$MARK" ]; then exit 1; fi\n'
+                              ': > "$MARK"\n'
+                              'printf \'{\\n  "edited": {}\\n}\\n\' > "$EDITED"\n'
+                              'exec /usr/bin/mv "$@"\n')
+    path.write_text(original)
+    result = subprocess.run([str(HELPER), 'install'],
+                            env=dict(env, PATH=f'{stubs}:{env["PATH"]}', EDITED=str(path), MARK=str(home / 'mark2')),
+                            capture_output=True, text=True, timeout=30, check=True)
+    [kept] = [f for f in path.parent.iterdir() if f.name != path.name]
+    assert menu(kept.read_text()) == {'edited': {}} and str(kept) in result.stderr, result.stderr
+    assert list(menu(path.read_text()))[:6] == ROWS
+    ok('Keeps an edit saved while it runs even if swapping it back fails')
