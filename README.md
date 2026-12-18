@@ -39,8 +39,10 @@ QR Handler also comes as an Omarchy bar plugin:
 omarchy plugin add https://github.com/dataforxyz/qr-handler.git --enable
 ```
 
-The QR button is hidden by default. In Omarchy’s bar settings, open the
-QR Handler widget and enable **Show QR Handler icon in the bar**.
+The QR button is hidden by default. Open QR Handler from the launcher and
+enable **Settings → Show icon in Omarchy bar**. If you only installed the
+plugin, run `~/.config/omarchy/plugins/dataforxyz.qr-handler/bin/plugin-setup`
+first to install the app.
 Click the button to open QR Handler. The first time,
 or whenever you right-click it, it asks before building and installing the app
 from the plugin's checkout with `./bin/install`. To update, run

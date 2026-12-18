@@ -22,6 +22,8 @@ public:
     explicit Backend(QObject *parent = nullptr);
     ~Backend() override;
     void retranslate();
+    Q_INVOKABLE bool barIconVisible() const;
+    Q_INVOKABLE void setBarIconVisible(bool visible);
     Q_INVOKABLE QVariantList cameraDevices() const;
     QVariantMap cameraPreferences() const;
     Q_INVOKABLE void saveCameraPreferences(const QVariantMap &preferences);
@@ -41,6 +43,7 @@ public:
 
 signals:
     void changed();
+    void barIconSaved(bool success);
     void manualRequested(const QString &ssid, bool hidden);
     void savedWifiListed(const QVariantList &profiles);
     void historyChanged();
