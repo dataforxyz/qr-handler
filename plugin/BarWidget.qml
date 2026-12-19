@@ -13,9 +13,15 @@ BarWidget {
   implicitWidth: showBarIcon ? button.implicitWidth : 0
   implicitHeight: showBarIcon ? button.implicitHeight : 0
 
+  function shellQuote(value) {
+    return "'" + String(value).replace(/'/g, "'\\''") + "'"
+  }
+
   readonly property string setup: decodeURIComponent(String(Qt.resolvedUrl("../bin/plugin-setup")).replace(/^file:\/\//, ""))
-  readonly property string setupCommand: "omarchy-launch-floating-terminal-with-presentation '"
-    + setup.replace(/'/g, "'\\''") + "'"
+  // root.bar.run invokes bash -lc, and omarchy-launch-floating-terminal-with-presentation
+  // evaluates its arguments again inside bash -c, so quote for both shell layers.
+  readonly property string setupCommand: "omarchy-launch-floating-terminal-with-presentation "
+    + shellQuote(shellQuote(setup))
 
   BarIconButton {
     id: button
