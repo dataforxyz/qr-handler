@@ -110,7 +110,9 @@ def load_widget_commands(qml_runner: str, imports_dir: Path, widget_path: Path) 
     )
     env = dict(os.environ)
     env["QT_QPA_PLATFORM"] = "offscreen"
+    env["QT_FORCE_STDERR_LOGGING"] = "1"
     env["QT_LOGGING_RULES"] = "qt.qml.connections=false"
+    env["XDG_CACHE_HOME"] = str(imports_dir / "cache")
     proc = subprocess.run(
         [qml_runner, "-I", str(imports_dir), str(harness)],
         env=env,
