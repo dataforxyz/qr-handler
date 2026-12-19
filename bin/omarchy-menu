@@ -13,7 +13,7 @@ use strict;
 use warnings;
 use Cwd qw(abs_path);
 use Encode ();
-use Fcntl qw(:flock);
+use Fcntl qw(:flock O_NOFOLLOW O_NONBLOCK O_RDONLY);
 use File::Basename qw(dirname);
 use File::Path qw(make_path);
 use File::Temp qw(tempfile);
@@ -22,6 +22,8 @@ use JSON::PP ();
 my $BEGIN = '  // >>> qr-handler: added by the QR Handler installer, replaced on update';
 my $END = '  // <<< qr-handler';
 my $PARENT = 'trigger.qr-handler';
+my $MAX_BYTES = 1024 * 1024;
+my $MAX_DEPTH = 32;
 
 my $action = $ARGV[0] // '';
 if (@ARGV != 1 || ($action ne 'install' && $action ne 'remove')) {
@@ -40,11 +42,43 @@ sub leave {
 }
 
 sub slurp {
-    my ($path) = @_;
-    open my $fh, '<:raw', $path or return undef;
-    local $/;
-    my $text = <$fh>;
-    return defined $text ? $text : '';
+    my ($path, $err_ref, $follow) = @_;
+    $$err_ref = undef if $err_ref;
+    my $flags = O_RDONLY | O_NONBLOCK | ($follow ? 0 : O_NOFOLLOW);
+    sysopen(my $fh, $path, $flags) or do {
+        $$err_ref = 'unreadable' if $err_ref;
+        return undef;
+    };
+    my @st = stat $fh;
+    if (!@st || !-f _) {
+        close $fh;
+        $$err_ref = 'unreadable' if $err_ref;
+        return undef;
+    }
+    if ($st[7] > $MAX_BYTES) {
+        close $fh;
+        $$err_ref = 'too_large' if $err_ref;
+        return undef;
+    }
+    my $buf = '';
+    while (length($buf) <= $MAX_BYTES) {
+        my $want = $MAX_BYTES + 1 - length($buf);
+        $want = 65536 if $want > 65536;
+        my $n = sysread($fh, $buf, $want, length($buf));
+        if (!defined $n) {
+            next if $!{EINTR};
+            close $fh;
+            $$err_ref = 'unreadable' if $err_ref;
+            return undef;
+        }
+        last if $n == 0;
+    }
+    close $fh;
+    if (length($buf) > $MAX_BYTES) {
+        $$err_ref = 'too_large' if $err_ref;
+        return undef;
+    }
+    return $buf;
 }
 
 # ---- reading the menu the way Omarchy does ----------------------------------
@@ -59,15 +93,33 @@ sub slurp {
 my $WS = '\t\n\x0B\f\r \x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}';
 
 sub parse {
-    my ($text) = @_;
+    my ($text, $err_ref) = @_;
+    $$err_ref = undef if $err_ref;
+    if (length($text) > $MAX_BYTES) {
+        $$err_ref = 'too_large' if $err_ref;
+        return undef;
+    }
     my $s = Encode::decode('UTF-8', $text);
     $s =~ s/^\x{FEFF}//;
     $s =~ s{(?:\A|(?<=[\n\r\x{2028}\x{2029}]))[$WS]*+(?://[^\n]*+(?:\n|\z)|(*SKIP)(*FAIL))}{}g;
     $s =~ s/,([$WS]*+[}\]])/$1/g;
     return {} if $s !~ /[^$WS]/;
-    $s =~ s{(\\u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2})|\\u[dD][89a-fA-F][0-9a-fA-F]{2}|(\\u|\\.)}
-           {$1 // $2 // '\\ufffd'}ges;
-    my $value = eval { JSON::PP->new->max_depth(1_000_000)->decode($s) };
+    if (index($s, '\u') >= 0) {
+        $s =~ s{(\\u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2})|\\u[dD][89a-fA-F][0-9a-fA-F]{2}|(\\u|\\.)}
+               {$1 // $2 // '\\ufffd'}ges;
+    }
+    my $value = eval { JSON::PP->new->max_depth($MAX_DEPTH)->max_size($MAX_BYTES)->decode($s) };
+    my $eval_err = $@;
+    if (!defined $value) {
+        if ($err_ref && defined $eval_err) {
+            if ($eval_err =~ /maximum nesting level/) {
+                $$err_ref = 'too_deep';
+            } elsif ($eval_err =~ /max_size/) {
+                $$err_ref = 'too_large';
+            }
+        }
+        return undef;
+    }
     return ref $value eq 'HASH' ? $value : undef;
 }
 
@@ -99,7 +151,7 @@ sub marker {
 }
 
 sub rows {
-    my $text = slurp("$root/omarchy-menu.jsonc");
+    my $text = slurp("$root/omarchy-menu.jsonc", undef, 1);
     die "missing omarchy-menu.jsonc\n" unless defined $text;
     my @rows = grep { /^\s*"/ } map { body($_) } split /(?<=\n)/, $text;
     s/,?\s*\z/,/ for @rows;
@@ -189,12 +241,17 @@ leave('another update is still running.') unless $locked;
 leave($changed) unless (resolve() // '') eq $target;
 
 my $exists = -e $target;
+leave('it is not a regular file.') if $exists && (-l $target || !-f $target);
 leave('it is read-only.') if $exists && !-w $target;
 my @before = $exists ? (lstat $target)[0, 1, 7, 9] : ();
-my $orig = $exists ? slurp($target) : '';
+my $err;
+my $orig = $exists ? slurp($target, \$err) : '';
+leave('it is larger than 1 MiB.') if defined $err && $err eq 'too_large';
 leave('it cannot be read.') unless defined $orig;
 
-my $current = parse($orig);
+my $current = parse($orig, \$err);
+leave("it is nested deeper than $MAX_DEPTH levels.") if defined $err && $err eq 'too_deep';
+leave('it is larger than 1 MiB.') if defined $err && $err eq 'too_large';
 leave('Omarchy cannot read it as it is. Fix it, then install again.') unless $current;
 if ($action eq 'install' && ref $current->{items} eq 'HASH') {
     leave(qq(it uses an "items" wrapper. Add the rows from $root/omarchy-menu.jsonc by hand.));
@@ -202,7 +259,7 @@ if ($action eq 'install' && ref $current->{items} eq 'HASH') {
 
 my $result = eval { edit('remove', $orig) } // leave($@ =~ s/\n\z//r);
 if ($action eq 'install') {
-    my $rest = parse($result) or leave('Omarchy cannot read it without the QR Handler rows.');
+    my $rest = $result eq $orig ? $current : (parse($result) or leave('Omarchy cannot read it without the QR Handler rows.'));
     if (own_rows($rest)) {
         print "Kept the QR Handler rows you added to $menu yourself.\n";
     } else {
@@ -210,7 +267,11 @@ if ($action eq 'install') {
     }
 }
 exit 0 if $result eq $orig;
-leave('the change would stop Omarchy reading it. Edit it by hand.') unless parse($result);
+leave('adding QR Handler would make it larger than 1 MiB.') if length($result) > $MAX_BYTES;
+if (!parse($result, \$err)) {
+    leave('adding QR Handler would make it larger than 1 MiB.') if defined $err && $err eq 'too_large';
+    leave('the change would stop Omarchy reading it. Edit it by hand.');
+}
 
 # Stage the new file next to the menu, then swap it in only if nobody else
 # changed the menu meanwhile.
@@ -230,13 +291,15 @@ if (!$exists) {
     undef $tmp;
 } else {
     my @now = -l $target || !-f $target ? () : (lstat $target)[0, 1, 7, 9];
-    leave($changed) unless "@now" eq "@before" && (slurp($target) // "\0") eq $orig
+    my $again = slurp($target);
+    leave($changed) unless "@now" eq "@before" && defined $again && $again eq $orig
         && (resolve() // '') eq $target;
     # Swap the files atomically, then check what came out: if an editor saved
     # in the meantime, swap back so its version stays.
     system('mv', '--exchange', '--', $tmp, $target) == 0 or leave('the new menu could not be put in place.');
-    if (-l $tmp || !-f $tmp || (slurp($tmp) // "\0") ne $orig) {
-        my $ours = sub { !-l $tmp && -f $tmp && (slurp($tmp) // "\0") eq $result };
+    my $swapped = slurp($tmp);
+    if (!defined $swapped || $swapped ne $orig) {
+        my $ours = sub { my $got = slurp($tmp); defined $got && $got eq $result };
         leave($changed) if system('mv', '--exchange', '--', $tmp, $target) == 0 && $ours->();
         # The swap back failed, or another save came out instead of ours: keep
         # that file rather than delete someone's save.

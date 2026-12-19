@@ -273,3 +273,84 @@ with tempfile.TemporaryDirectory(prefix='qr-menu-') as directory:
     assert menu(kept.read_text()) == {'edited': {}} and str(kept) in result.stderr, result.stderr
     assert list(menu(path.read_text()))[:6] == ROWS
     ok('Keeps an edit saved while it runs even if swapping it back fails')
+    kept.unlink()
+
+    # Byte-size cap (1 MiB) for install, remove, sparse huge files, and near-limit growth.
+    max_bytes = 1024 * 1024
+    prefix = b'{\n  "big": {"label":"'
+    suffix = b'"}\n}\n'
+    over = prefix + b'a' * (max_bytes - len(prefix) - len(suffix) + 1) + suffix
+    assert len(over) == max_bytes + 1
+    for action in ('install', 'remove'):
+        result = unchanged(over, action)
+        assert 'larger than 1 MiB' in result.stderr, (action, result.stderr)
+
+    with open(path, 'wb') as fh:
+        fh.truncate(256 * 1024 * 1024)
+    start = time.monotonic()
+    for action in ('install', 'remove'):
+        result = run(action)
+        assert 'larger than 1 MiB' in result.stderr, (action, result.stderr)
+        assert path.stat().st_size == 256 * 1024 * 1024
+    assert time.monotonic() - start < 2
+
+    near = prefix + b'a' * (max_bytes - len(prefix) - len(suffix) - 64) + suffix
+    result = unchanged(near, 'install')
+    assert 'larger than 1 MiB' in result.stderr, result.stderr
+
+    # A file right at 1 MiB that already has the managed block can still be cleaned on remove.
+    block = f'{BEGIN}\n  "trigger.qr-handler": {{"label":"Old"}},\n{END}\n'.encode()
+    exact_prefix = b'{\n' + block + b'  "big": {"label":"'
+    exact = exact_prefix + b'a' * (max_bytes - len(exact_prefix) - len(suffix)) + suffix
+    assert len(exact) == max_bytes
+    path.write_bytes(exact)
+    run('remove')
+    assert BEGIN.encode() not in path.read_bytes() and 'big' in menu(path.read_bytes())
+    ok('Caps menu file size at 1 MiB for install and remove, including huge sparse files')
+
+    # JSON nesting depth cap (32 levels).
+    at_limit_arr = '{\n  "mine": ' + '[' * 31 + '1' + ']' * 31 + '\n}\n'
+    at_limit_obj = '{\n  "mine": ' + '{"a":' * 31 + '1' + '}' * 31 + '\n}\n'
+    for text in (at_limit_arr, at_limit_obj):
+        path.write_text(text)
+        run('install')
+        assert set(ROWS) <= set(menu(path.read_text())), text
+        run('remove')
+        assert path.read_text() == text
+
+    too_deep_arr = '{\n  "mine": ' + '[' * 32 + '1' + ']' * 32 + '\n}\n'
+    too_deep_obj = '{\n  "mine": ' + '{"a":' * 32 + '1' + '}' * 32 + '\n}\n'
+    huge_deep = '{\n  "mine": ' + '[' * 100_000 + '1' + ']' * 100_000 + '\n}\n'
+    start = time.monotonic()
+    for text in (too_deep_arr, too_deep_obj, huge_deep):
+        for action in ('install', 'remove'):
+            result = unchanged(text.encode(), action)
+            assert 'nested deeper than 32' in result.stderr, (action, result.stderr)
+    assert time.monotonic() - start < 2
+    ok('Caps JSON nesting depth at 32 levels without stack exhaustion')
+
+    # An oversized concurrent save right before mv --exchange is swapped back intact.
+    oversized_edit = home / 'oversized-edit.jsonc'
+    oversized_edit.write_bytes(over)
+    (stubs / 'mv').write_text('#!/bin/sh\n'
+                              'if [ ! -e "$MARK" ]; then : > "$MARK"; cp "$OVER" "$EDITED"; fi\n'
+                              'exec /usr/bin/mv "$@"\n')
+    path.write_text(original)
+    result = subprocess.run([str(HELPER), 'install'],
+                            env=dict(env, PATH=f'{stubs}:{env["PATH"]}', EDITED=str(path),
+                                     OVER=str(oversized_edit), MARK=str(home / 'mark3')),
+                            capture_output=True, text=True, timeout=30, check=True)
+    assert path.read_bytes() == over and 'changed while' in result.stderr, result.stderr
+    assert not [f for f in path.parent.iterdir() if f.name != path.name], list(path.parent.iterdir())
+    ok('Preserves an oversized concurrent save without reading past the byte cap')
+
+    # A FIFO at the menu path is rejected immediately without blocking.
+    path.unlink()
+    os.mkfifo(path)
+    start = time.monotonic()
+    for action in ('install', 'remove'):
+        result = run(action)
+        assert 'not a regular file' in result.stderr, (action, result.stderr)
+    assert time.monotonic() - start < 2 and not path.is_file() and path.exists()
+    path.unlink()
+    ok('Rejects a FIFO at the menu path without blocking')
