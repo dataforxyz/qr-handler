@@ -372,9 +372,11 @@ with tempfile.TemporaryDirectory(prefix='qr-menu-') as directory:
     # PERL_UNICODE=D/SDA must not break raw sysread/write on install or remove.
     for flag in ('D', 'SDA'):
         path.write_text(original)
-        for action in ('install', 'remove'):
-            subprocess.run([str(HELPER), action], env=dict(env, PERL_UNICODE=flag),
-                           capture_output=True, text=True, timeout=30, check=True)
+        subprocess.run([str(HELPER), 'install'], env=dict(env, PERL_UNICODE=flag),
+                       capture_output=True, text=True, timeout=30, check=True)
+        assert BEGIN in path.read_text() and list(menu(path.read_text())) == ROWS + ['personal', 'personal.notes']
+        subprocess.run([str(HELPER), 'remove'], env=dict(env, PERL_UNICODE=flag),
+                       capture_output=True, text=True, timeout=30, check=True)
         assert path.read_text() == original
     ok('Works cleanly under PERL_UNICODE=D and PERL_UNICODE=SDA')
 
@@ -384,6 +386,7 @@ with tempfile.TemporaryDirectory(prefix='qr-menu-') as directory:
     path.write_bytes(utf8_big)
     start = time.monotonic()
     run('install')
+    assert BEGIN.encode() in path.read_bytes()
     run('remove')
     assert path.read_bytes() == utf8_big and time.monotonic() - start < 5
 
