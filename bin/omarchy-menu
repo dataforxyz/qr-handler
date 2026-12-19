@@ -49,6 +49,11 @@ sub slurp {
         $$err_ref = 'unreadable' if $err_ref;
         return undef;
     };
+    if (!binmode($fh, ':raw')) {
+        close $fh;
+        $$err_ref = 'unreadable' if $err_ref;
+        return undef;
+    }
     my @st = stat $fh;
     if (!@st || !-f _) {
         close $fh;
@@ -108,13 +113,20 @@ sub parse {
         $s =~ s{(\\u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2})|\\u[dD][89a-fA-F][0-9a-fA-F]{2}|(\\u|\\.)}
                {$1 // $2 // '\\ufffd'}ges;
     }
+    # JSON::PP scans non-ASCII characters one at a time (quadratic on large UTF-8
+    # strings), and invalid UTF-8 bytes expand 3x as U+FFFD. Every non-ASCII code
+    # point is valid only inside strings (just like '?'), and never appears in
+    # "items" or "trigger.qr-handler", so fold them to ASCII '?' after JS
+    # comment/whitespace handling.
+    $s =~ tr/\x{80}-\x{10FFFF}/?/;
+    utf8::downgrade($s);
     my $value = eval { JSON::PP->new->max_depth($MAX_DEPTH)->max_size($MAX_BYTES)->decode($s) };
     my $eval_err = $@;
     if (!defined $value) {
         if ($err_ref && defined $eval_err) {
-            if ($eval_err =~ /maximum nesting level/) {
+            if ($eval_err =~ /\Ajson text or perl structure exceeds maximum nesting level\b/) {
                 $$err_ref = 'too_deep';
-            } elsif ($eval_err =~ /max_size/) {
+            } elsif ($eval_err =~ /\Aattempted decode of JSON text of \d+ bytes size, but max_size is set to \d+/) {
                 $$err_ref = 'too_large';
             }
         }
@@ -278,7 +290,7 @@ if (!parse($result, \$err)) {
 my $fh;
 ($fh, $tmp) = eval { tempfile('.omarchy-menu.jsonc.XXXXXX', DIR => $dir) };
 leave('a temporary file could not be created next to it.') unless $fh;
-binmode $fh;
+binmode($fh, ':raw') or leave('the new menu could not be written.');
 print {$fh} $result or leave('the new menu could not be written.');
 close $fh or leave('the new menu could not be written.');
 chmod $exists ? (stat $target)[2] & 07777 : 0644, $tmp;
