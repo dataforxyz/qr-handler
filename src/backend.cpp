@@ -334,6 +334,39 @@ void Backend::create(const QString &type, const QVariantMap &values)
     generate(value, true);
 }
 
+bool Backend::barIconVisible() const
+{
+    QFile config(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+                 + "/omarchy/shell.json");
+    if (!config.open(QIODevice::ReadOnly))
+        return false;
+    const auto layout = QJsonDocument::fromJson(config.readAll()).object()
+                            .value("bar").toObject().value("layout").toObject();
+    for (const auto &section : layout) {
+        for (const auto &widget : section.toArray()) {
+            const auto entry = widget.toObject();
+            if (entry.value("id") == "dataforxyz.qr-handler")
+                return entry.value("showBarIcon").toBool();
+        }
+    }
+    return false;
+}
+
+void Backend::setBarIconVisible(bool visible)
+{
+    if (busy) {
+        emit barIconSaved(false);
+        return;
+    }
+    run("omarchy", {"bar", "set", "dataforxyz.qr-handler", "showBarIcon",
+                    visible ? "true" : "false", "--json"}, {},
+        [this](int code, const QByteArray &, const QString &) {
+            busy = false;
+            emit changed();
+            emit barIconSaved(code == 0);
+        });
+}
+
 QVariantMap Backend::cameraPreferences() const
 {
     QSettings settings(QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)

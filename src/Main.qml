@@ -737,6 +737,8 @@ ApplicationWindow {
             }
         }
         onAboutToShow: {
+            barIcon.checked = backend.barIconVisible()
+            barIcon.failed = false
             refreshHistoryCounts()
             pendingClear = ""
             historyStatus = ""
@@ -862,6 +864,31 @@ ApplicationWindow {
                         Layout.preferredWidth: 220
                         Layout.alignment: Qt.AlignTop
                         spacing: 8
+                        CheckBox {
+                            id: barIcon
+                            property bool failed: false
+                            Layout.fillWidth: true
+                            leftPadding: 0
+                            text: qsTr("Show icon in Omarchy bar")
+                            enabled: !window.working
+                            onToggled: {
+                                failed = false
+                                backend.setBarIconVisible(checked)
+                            }
+                            Connections {
+                                target: backend
+                                function onBarIconSaved(success) {
+                                    barIcon.failed = !success
+                                    if (!success)
+                                        barIcon.checked = backend.barIconVisible()
+                                }
+                            }
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            visible: barIcon.failed
+                            text: qsTr("Could not update the icon. Check that the QR Handler bar plugin is enabled.")
+                        }
                         Label {
                             text: qsTr("History")
                             color: theme.foreground

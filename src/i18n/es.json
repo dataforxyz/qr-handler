@@ -119,6 +119,8 @@
   "Select an area containing just one QR code.": "Selecciona un área con un solo código QR.",
   "Select screen area": "Seleccionar área de la pantalla",
   "Select the area containing the QR code.": "Selecciona el área que contiene el código QR.",
+  "Show icon in Omarchy bar": "Mostrar icono en la barra de Omarchy",
+  "Could not update the icon. Check that the QR Handler bar plugin is enabled.": "No se pudo actualizar el icono. Comprueba que el complemento de QR Handler esté activado en la barra.",
   "Settings": "Configuración",
   "Share Wi-Fi": "Compartir Wi-Fi",
   "Share your Wi-Fi": "Comparte tu red Wi-Fi",
