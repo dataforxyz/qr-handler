@@ -2,6 +2,7 @@
   "trigger.qr-handler": {"label":"QR Handler","icon":"󰐲","when":"[ -x \"$(command -v qr-handler)\" ]"},
   "trigger.qr-handler.share-wifi": {"label":"Share My Wi-Fi","icon":"󰖩","when":"[ -x \"$(command -v qr-handler)\" ]","aliases":["share my wifi","wifi qr"],"action":"qr-handler open share-wifi"},
   "trigger.qr-handler.saved-wifi": {"label":"Share Saved Wi-Fi","icon":"󰖩","when":"[ -x \"$(command -v qr-handler)\" ]","aliases":["saved wifi qr","other wifi"],"action":"qr-handler open saved-wifi"},
+  "trigger.qr-handler.scan-wifi": {"label":"Scan Wi-Fi","icon":"󰄀","when":"[ -x \"$(command -v qr-handler)\" ]","aliases":["scan wifi","scan wi‑fi","join wifi qr"],"action":"qr-handler open scan-camera"},
   "trigger.qr-handler.scan-camera": {"label":"Scan QR with Camera","icon":"󰄀","when":"[ -x \"$(command -v qr-handler)\" ]","aliases":["scan qr camera"],"action":"qr-handler open scan-camera"},
   "trigger.qr-handler.scan-screen": {"label":"Scan QR from Screen","icon":"󰐲","when":"[ -x \"$(command -v qr-handler)\" ]","aliases":["scan qr screen"],"action":"qr-handler open scan-screen"},
   "trigger.qr-handler.create": {"label":"Create QR Code","icon":"󰐲","when":"[ -x \"$(command -v qr-handler)\" ]","aliases":["make qr","generate qr"],"action":"qr-handler open create"}
