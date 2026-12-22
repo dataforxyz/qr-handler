@@ -11,7 +11,8 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / 'bin' / 'omarchy-menu'
 ROWS = ['trigger.qr-handler', 'trigger.qr-handler.share-wifi', 'trigger.qr-handler.saved-wifi',
-        'trigger.qr-handler.scan-camera', 'trigger.qr-handler.scan-screen', 'trigger.qr-handler.create']
+        'trigger.qr-handler.scan-wifi', 'trigger.qr-handler.scan-camera',
+        'trigger.qr-handler.scan-screen', 'trigger.qr-handler.create']
 BEGIN = '  // >>> qr-handler: added by the QR Handler installer, replaced on update'
 END = '  // <<< qr-handler'
 
@@ -78,6 +79,9 @@ with tempfile.TemporaryDirectory(prefix='qr-menu-') as directory:
     run('install')
     parsed = menu(path.read_text())
     assert list(parsed) == ROWS + ['personal', 'personal.notes'], list(parsed)
+    scan = parsed['trigger.qr-handler.scan-wifi']
+    assert scan['label'] == 'Scan Wi-Fi' and 'scan wifi' in scan['aliases']
+    assert scan['action'] == 'qr-handler open scan-camera'
     assert parsed['trigger.qr-handler.scan-camera']['action'] == 'qr-handler open scan-camera'
     assert all(row['when'] == '[ -x "$(command -v qr-handler)" ]' for key, row in parsed.items() if key in ROWS)
     assert path.stat().st_mode & 0o777 == 0o600
@@ -164,7 +168,7 @@ with tempfile.TemporaryDirectory(prefix='qr-menu-') as directory:
     real.write_text(original)
     path.symlink_to(real)
     run('install')
-    assert path.is_symlink() and list(menu(real.read_text()))[:6] == ROWS
+    assert path.is_symlink() and list(menu(real.read_text()))[:len(ROWS)] == ROWS
     run('remove')
     assert real.read_text() == original
     ok('Edits through a symlink and leaves loops and directories alone')
@@ -271,7 +275,7 @@ with tempfile.TemporaryDirectory(prefix='qr-menu-') as directory:
                             capture_output=True, text=True, timeout=30, check=True)
     [kept] = [f for f in path.parent.iterdir() if f.name != path.name]
     assert menu(kept.read_text()) == {'edited': {}} and str(kept) in result.stderr, result.stderr
-    assert list(menu(path.read_text()))[:6] == ROWS
+    assert list(menu(path.read_text()))[:len(ROWS)] == ROWS
     ok('Keeps an edit saved while it runs even if swapping it back fails')
     kept.unlink()
 

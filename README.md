@@ -122,6 +122,7 @@ installed.
 | --- | --- |
 | **Share My Wi-Fi** | QR for the current network |
 | **Share Saved Wi-Fi** | Searchable saved-network picker |
+| **Scan Wi-Fi** | Camera scan for a Wi-Fi QR code. Choose **Join Wi-Fi** to connect. |
 | **Scan QR with Camera** | Camera scan using your saved settings |
 | **Scan QR from Screen** | Screen area selection |
 | **Create QR Code** | Create form |
