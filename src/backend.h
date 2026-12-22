@@ -64,6 +64,7 @@ private:
     QString historyPath;
     QProcess *activeProcess = nullptr;
     QProcess *cameraProcess = nullptr;
+    QProcess *joinProcess = nullptr;
     bool cameraCanceled = false;
     bool busy = false;
     QString message, qrImage, payload, kind, network, password;

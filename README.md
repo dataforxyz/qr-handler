@@ -85,7 +85,11 @@ Scan results stay in the window until you scan again, switch workflows, or close
 the app. Links never open automatically. The desktop app keeps QR images and
 screen captures in memory. NetworkManager applies its usual access rules when
 the app requests a saved Wi-Fi password. Sharing supports open, WPA-Personal,
-and SAE profiles. Enterprise Wi-Fi still uses its normal setup.
+and SAE profiles. Enterprise Wi-Fi still uses its normal setup. Joining a
+network from a code goes through NetworkManager's library inside the app, the
+way `nmcli device wifi connect` does: it reuses a saved profile that fits the
+network or saves a new one once it connects. The password never appears in a
+command line.
 
 The window supports English and Spanish and follows the language set in
 Omarchy. Other languages fall back to English.
@@ -132,6 +136,7 @@ for script in qr-handler install.sh uninstall.sh bin/build bin/install bin/omarc
 done
 python3 tests/test_networkmanager.py
 python3 tests/test_camera.py
+python3 tests/test_wifi_qr.py
 perl -c bin/omarchy-menu
 python3 tests/test_omarchy_menu.py
 xmllint --noout icons/*/*.svg.tpl

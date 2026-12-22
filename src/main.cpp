@@ -1,6 +1,7 @@
 #include "backend.h"
 #include "theme.h"
 #include "translator.h"
+#include "wifijoin.h"
 
 #include <QDir>
 #include <QFile>
@@ -9,13 +10,19 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
+#include <cstdlib>
 #include <unistd.h>
 
 int main(int argc, char **argv)
 {
     const QString action = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QString();
+    if (action == "_wifi-join")
+        return wifiJoinMain();
     if (!action.isEmpty() && action != "menu" && action != "open") {
-        const QDir bin = QFileInfo(QFile::symLinkTarget("/proc/self/exe")).absoluteDir();
+        const QString self = QFile::symLinkTarget("/proc/self/exe");
+        const QDir bin = QFileInfo(self).absoluteDir();
+        // The command backend joins Wi-Fi through this binary.
+        setenv("QR_HANDLER_APP", QFile::encodeName(self).constData(), 1);
         QString legacy = bin.absoluteFilePath("../lib/qr-handler/legacy");
         if (!QFileInfo::exists(legacy))
             legacy = bin.absoluteFilePath("../qr-handler");
