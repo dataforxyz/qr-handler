@@ -125,9 +125,10 @@ struct Join {
     NMSecretAgentOld *agent = nullptr;
     WifiQr qr;
     std::string agentPath;
+    NMRemoteConnection *original = nullptr; // referenced while testing a volatile copy
     bool created = false;
     bool activated = false;
-    bool requested = false; // a profile update or activation request is in flight
+    bool requested = false; // an activation request is in flight
     bool stopping = false;
     bool deactivating = false;
     bool sawSsid = false;
@@ -350,16 +351,23 @@ void persisted(GObject *source, GAsyncResult *result, gpointer data)
 // if the join fails or is stopped. Save it, with its password, once connected.
 void persist(Join *join)
 {
-    NMRemoteConnection *remote = nm_active_connection_get_connection(join->active);
-    if (!join->created || !remote) {
+    if (!join->created) {
         finish(join, nullptr);
+        return;
+    }
+    // Keep a trial copy volatile. Only update the original after activation.
+    NMRemoteConnection *remote = join->original ? join->original
+                                                : nm_active_connection_get_connection(join->active);
+    if (!remote) {
+        finish(join, NotSaved);
         return;
     }
     g_autoptr(NMConnection) copy = nm_simple_connection_new_clone(NM_CONNECTION(remote));
     if (wantsPassword(join))
         setPassword(join, copy, false);
     nm_remote_connection_update2(remote, nm_connection_to_dbus(copy, NM_CONNECTION_SERIALIZE_ALL),
-                                 NM_SETTINGS_UPDATE2_FLAG_TO_DISK, nullptr, nullptr, persisted, join);
+                                 join->original ? NM_SETTINGS_UPDATE2_FLAG_NONE : NM_SETTINGS_UPDATE2_FLAG_TO_DISK,
+                                 nullptr, nullptr, persisted, join);
 }
 
 const char *failureMessage(Join *join)
@@ -456,7 +464,7 @@ void stopActivation(Join *join, const char *error)
         g_timeout_add_seconds(StopTimeoutS, giveUp, join);
     }
     if (join->requested || join->deactivating)
-        return; // updated() or activated() calls back here once answered
+        return; // activated() calls back here once answered
     if (join->active) {
         join->deactivating = true;
         nm_client_deactivate_connection_async(join->client, join->active, nullptr, deactivated, join);
@@ -480,21 +488,15 @@ void activate(Join *join, NMRemoteConnection *connection)
                                         nullptr, activated, join);
 }
 
-void updated(GObject *source, GAsyncResult *result, gpointer data)
+// A distinct UUID isolates the trial from both the saved profile and its keyring entry.
+NMConnection *trialProfile(Join *join, NMConnection *original)
 {
-    auto *join = static_cast<Join *>(data);
-    g_autoptr(GError) error = nullptr;
-    g_autoptr(GVariant) ret = nm_remote_connection_update2_finish(NM_REMOTE_CONNECTION(source), result, &error);
-    join->requested = false;
-    if (join->stopping) {
-        stopActivation(join, nullptr); // stopped before activating: nothing to undo
-        return;
-    }
-    if (!ret) {
-        finish(join, errorMessage(error));
-        return;
-    }
-    activate(join, NM_REMOTE_CONNECTION(source));
+    NMConnection *trial = nm_simple_connection_new_clone(original);
+    g_autofree char *uuid = nm_utils_uuid_generate();
+    g_object_set(nm_connection_get_setting_connection(trial), NM_SETTING_CONNECTION_UUID, uuid,
+                 NM_SETTING_CONNECTION_AUTOCONNECT, FALSE, nullptr);
+    setPassword(join, trial, false);
+    return trial;
 }
 
 bool profileFits(Join *join, NMConnection *connection)
@@ -526,30 +528,26 @@ void connect(Join *join)
         }
     }
 
-    if (existing) {
-        if (!wantsPassword(join)) {
-            activate(join, existing);
-            return;
-        }
-        // Save the QR's password into the profile first, so it replaces a stale
-        // one, and block autoconnect so the old secret is not retried meanwhile.
-        g_autoptr(NMConnection) copy = nm_simple_connection_new_clone(NM_CONNECTION(existing));
-        setPassword(join, copy, false);
-        join->requested = true; // a stop waits for this, then skips activating
-        nm_remote_connection_update2(existing, nm_connection_to_dbus(copy, NM_CONNECTION_SERIALIZE_ALL),
-                                     NM_SETTINGS_UPDATE2_FLAG_BLOCK_AUTOCONNECT, nullptr, nullptr, updated, join);
+    if (existing && !wantsPassword(join)) {
+        activate(join, existing);
         return;
     }
 
-    g_autoptr(NMConnection) partial = nm_simple_connection_new();
-    if (join->qr.hidden || !join->ap) {
+    g_autoptr(NMConnection) partial = nullptr;
+    if (existing) {
+        join->original = NM_REMOTE_CONNECTION(g_object_ref(existing));
+        partial = trialProfile(join, NM_CONNECTION(existing));
+    } else {
+        partial = nm_simple_connection_new();
+    }
+    if (!existing && (join->qr.hidden || !join->ap)) {
         auto *wireless = NM_SETTING_WIRELESS(nm_setting_wireless_new());
         g_autoptr(GBytes) ssid = g_bytes_new(join->qr.ssid.data(), join->qr.ssid.size());
         g_object_set(wireless, NM_SETTING_WIRELESS_SSID, ssid, NM_SETTING_WIRELESS_HIDDEN,
                      join->qr.hidden ? TRUE : FALSE, nullptr);
         nm_connection_add_setting(partial, NM_SETTING(wireless));
     }
-    if (wantsPassword(join))
+    if (!existing && wantsPassword(join))
         setPassword(join, partial, !join->ap);
     GVariantBuilder options;
     g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
@@ -718,6 +716,7 @@ int wifiJoinMain()
         nm_secret_agent_old_destroy(join.agent);
         g_object_unref(join.agent);
     }
+    g_clear_object(&join.original);
     g_clear_object(&join.active);
     g_clear_object(&join.ap);
     for (NMDeviceWifi *device : join.devices)

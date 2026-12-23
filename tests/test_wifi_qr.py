@@ -44,7 +44,68 @@ CASES = [
 PROFILE_HARNESS = r'''
 #include "%s"
 #include <iostream>
+#include <cassert>
+
+// Substitute the two libnm calls that would require a running daemon.
+static NMActiveConnectionState state;
+static int writes;
+NMActiveConnectionState nm_active_connection_get_state(NMActiveConnection *) { return state; }
+
+void nm_remote_connection_update2(NMRemoteConnection *target, GVariant *settings,
+                                  NMSettingsUpdate2Flags, GVariant *, GCancellable *,
+                                  GAsyncReadyCallback, gpointer data)
+{
+    assert(target == static_cast<Join *>(data)->original);
+    g_autoptr(GVariant) security = g_variant_lookup_value(settings, SecuritySetting, nullptr);
+    const char *password = nullptr;
+    assert(g_variant_lookup(security, "psk", "&s", &password));
+    assert(std::string(password) == "trial-password");
+    ++writes;
+    g_variant_unref(settings);
+}
+
+void checkTrial()
+{
+    Join join;
+    join.qr.type = "WPA";
+    join.qr.password = "trial-password";
+    join.created = true;
+    join.loop = g_main_loop_new(nullptr, FALSE);
+    g_autoptr(NMConnection) saved = nm_simple_connection_new();
+    auto *setting = nm_setting_connection_new();
+    g_autofree char *uuid = nm_utils_uuid_generate();
+    g_object_set(setting, NM_SETTING_CONNECTION_UUID, uuid, nullptr);
+    nm_connection_add_setting(saved, setting);
+    auto *security = nm_setting_wireless_security_new();
+    g_object_set(security, NM_SETTING_WIRELESS_SECURITY_PSK, "working-password", nullptr);
+    nm_connection_add_setting(saved, security);
+    g_autoptr(NMConnection) trial = trialProfile(&join, saved);
+    assert(std::string(nm_connection_get_uuid(trial)) != uuid);
+    assert(!nm_setting_connection_get_autoconnect(nm_connection_get_setting_connection(trial)));
+    auto password = [](NMConnection *c) {
+        return std::string(nm_setting_wireless_security_get_psk(nm_connection_get_setting_wireless_security(c)));
+    };
+    assert(password(trial) == join.qr.password);
+    assert(password(saved) == "working-password");
+
+    // The in-memory connection implements NMConnection, sufficient for cloning in persist().
+    join.original = reinterpret_cast<NMRemoteConnection *>(saved);
+    join.failReason = NM_DEVICE_STATE_REASON_NO_SECRETS;
+    state = NM_ACTIVE_CONNECTION_STATE_DEACTIVATED;
+    watchActivation(&join);
+    assert(join.error == WrongPassword && writes == 0);
+    state = NM_ACTIVE_CONNECTION_STATE_ACTIVATED;
+    join.stopping = true;
+    watchActivation(&join);
+    assert(!join.activated && writes == 0);
+    join.stopping = false;
+    watchActivation(&join);
+    assert(join.activated && writes == 1);
+    g_main_loop_unref(join.loop);
+}
+
 int main() {
+    checkTrial();
     std::string mode, key, type;
     while (std::cin >> mode >> key >> type) {
         NMConnection *connection = nm_simple_connection_new();
@@ -102,3 +163,4 @@ with tempfile.TemporaryDirectory(prefix='qr-wifi-') as directory:
     for case, line in zip(PROFILE_CASES, result.stdout.splitlines(), strict=True):
         assert line == case[3], (case, line)
     print('PASS: hidden networks reuse only client profiles whose security fits the QR', flush=True)
+    print('PASS: saved credentials change only after successful, uncanceled activation', flush=True)
