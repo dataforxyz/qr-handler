@@ -86,10 +86,10 @@ the app. Links never open automatically. The desktop app keeps QR images and
 screen captures in memory. NetworkManager applies its usual access rules when
 the app requests a saved Wi-Fi password. Sharing supports open, WPA-Personal,
 and SAE profiles. Enterprise Wi-Fi still uses its normal setup. Joining a
-network from a code goes through NetworkManager's library inside the app, the
-way `nmcli device wifi connect` does: it reuses a saved profile that fits the
-network or saves a new one once it connects. The password never appears in a
-command line.
+network from a code uses NetworkManager inside the app. If a saved profile
+matches, the app tests the QR password on a temporary copy. It updates the
+saved profile or saves a new one only after connecting. The password never
+appears in a command line.
 
 The window supports English and Spanish and follows the language set in
 Omarchy. Other languages fall back to English.
