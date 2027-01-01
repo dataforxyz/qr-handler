@@ -6,7 +6,7 @@
   "author": "dataforxyz",
   "license": "MIT",
   "homepage": "https://github.com/dataforxyz/qr-handler",
-  "description": "Scan, create, and share QR codes, including Wi-Fi logins, from your bar.",
+  "description": "Scan, create, and share QR codes from your camera or screen, including Wi-Fi logins via NetworkManager.",
   "kinds": [
     "bar-widget"
   ],
@@ -28,5 +28,15 @@
         "defaultValue": false
       }
     ]
-  }
+  },
+  "aliases": [
+    "qr",
+    "qr code",
+    "qr scanner",
+    "qr generator",
+    "wifi qr",
+    "wi-fi",
+    "camera scan",
+    "screen scan"
+  ]
 }
