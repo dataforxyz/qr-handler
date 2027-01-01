@@ -3,6 +3,8 @@
 Scan, create, and share QR codes in a desktop app for **Omarchy Quattro**. The
 window follows your Omarchy theme and uses NetworkManager for Wi-Fi.
 
+[![Omarchy Plugin Marketplace](https://img.shields.io/badge/Omarchy-Plugin_Marketplace-blue)](https://plugins.omarchy.org/plugin.html?id=dataforxyz.qr-handler)
+
 ![QR Handler generating a QR code for example.org in its Create workspace](assets/screenshot.png)
 
 ## Install on Omarchy
