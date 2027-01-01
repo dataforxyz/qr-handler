@@ -185,14 +185,39 @@ decode_region() {
   printf '%s' "$data"
 }
 
+# Pick the first usable V4L2 capture device, skipping raw Media Controller nodes.
+default_camera_device() {
+  local dev info loopback=""
+  for dev in /dev/video*; do
+    [[ -c $dev ]] || continue
+    if command -v v4l2-ctl >/dev/null; then
+      info=$(LC_ALL=C v4l2-ctl -d "$dev" --info 2>/dev/null) || continue
+      grep -q 'I/O MC' <<<"$info" && continue
+      grep -q 'Video Capture' <<<"$info" || continue
+      if grep -q 'v4l2 loopback' <<<"$info"; then
+        [[ -z $loopback ]] && loopback="$dev"
+        continue
+      fi
+      printf '%s\n' "$dev"
+      return 0
+    fi
+  done
+  if [[ -n $loopback ]]; then
+    printf '%s\n' "$loopback"
+    return 0
+  fi
+  printf '%s\n' /dev/video0
+}
+
 # Open a live camera preview (zbarcam) and decode the first QR it sees.
 # The preview window closes itself once a code is read. Echoes the payload.
 decode_camera() {
   command -v zbarcam >/dev/null || { note "Install zbar first" "sudo pacman -S zbar"; return 1; }
   note "Camera scanning…" "Point the camera at the QR. The window closes when it reads one (Esc to cancel)."
-  local data
+  local data dev
+  dev=$(default_camera_device)
   # -1/--oneshot: show the live preview, exit after the first code is decoded.
-  data=$(zbarcam --raw -1 /dev/video0 2>/dev/null)
+  data=$(zbarcam --raw -1 "$dev" 2>/dev/null)
   [[ -z $data ]] && { note "No QR scanned"; return 1; }
   printf '%s' "$data"
 }

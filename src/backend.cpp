@@ -1,4 +1,5 @@
 #include "backend.h"
+#include "camerascanner.h"
 
 #include <QClipboard>
 #include <QCoreApplication>
@@ -19,10 +20,7 @@
 #include <QUrl>
 #include <QXmlStreamReader>
 #include <cstring>
-#include <fcntl.h>
-#include <linux/videodev2.h>
 #include <signal.h>
-#include <sys/ioctl.h>
 #include <unistd.h>
 
 namespace {
@@ -98,10 +96,47 @@ Backend::Backend(QObject *parent) : QObject(parent)
         helper = bin.absoluteFilePath("../qr-handler");
     historyPath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/history.json";
 
+    scanner = new CameraScanner(this);
+    connect(scanner, &CameraScanner::statusChanged, this, [this](const QString &status) {
+        cameraStatus = status;
+        emit changed();
+    }, Qt::QueuedConnection);
+    connect(scanner, &CameraScanner::decoded, this, [this](const QString &text) {
+        cameraDecoded = text;
+        cameraError.clear();
+    }, Qt::QueuedConnection);
+    connect(scanner, &CameraScanner::failed, this, [this](const QString &error) {
+        if (cameraDecoded.isEmpty() && cameraError.isEmpty())
+            cameraError = error;
+    }, Qt::QueuedConnection);
+    connect(scanner, &CameraScanner::stopped, this, [this] {
+        scanner->stop();
+        cameraActive = false;
+        cameraStatus.clear();
+        QString problem = cameraError;
+        if (cameraCanceled) {
+            if (problem.isEmpty())
+                problem = tr("Camera scan canceled.");
+            finish(problem);
+        } else if (!cameraDecoded.isEmpty()) {
+            payload = cameraDecoded;
+            classify();
+            message.clear();
+            remember(true, cameraDecoded);
+            finish(message);
+        } else {
+            finish(problem.isEmpty() ? tr("No QR code was read.") : problem);
+        }
+        cameraDecoded.clear();
+        cameraError.clear();
+        emit captureFinished();
+    }, Qt::QueuedConnection);
 }
 
 Backend::~Backend()
 {
+    if (scanner)
+        scanner->stop();
     if (activeProcess && activeProcess->state() != QProcess::NotRunning) {
         activeProcess->disconnect(this);
         stopProcess(activeProcess, SIGTERM);
@@ -112,7 +147,7 @@ Backend::~Backend()
             activeProcess->setParent(nullptr);
             return;
         }
-        if (!activeProcess->waitForFinished(cameraProcess ? 2500 : 500)) {
+        if (!activeProcess->waitForFinished(500)) {
             stopProcess(activeProcess, SIGKILL);
             activeProcess->waitForFinished(500);
         }
@@ -401,28 +436,18 @@ void Backend::saveCameraPreferences(const QVariantMap &preferences)
 
 QVariantList Backend::cameraDevices() const
 {
-    QVariantList cameras;
-    const QDir devices("/dev");
-    const auto entries = devices.entryList({"video*"}, QDir::System, QDir::Name);
-    for (const auto &entry : entries) {
-        const QString path = devices.filePath(entry);
-        const int fd = ::open(QFile::encodeName(path).constData(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-        if (fd == -1)
-            continue;
-        v4l2_capability capabilities{};
-        const int result = ::ioctl(fd, VIDIOC_QUERYCAP, &capabilities);
-        ::close(fd);
-        const auto flags = capabilities.capabilities & V4L2_CAP_DEVICE_CAPS
-            ? capabilities.device_caps : capabilities.capabilities;
-        if (result != 0 || !(flags & (V4L2_CAP_VIDEO_CAPTURE | V4L2_CAP_VIDEO_CAPTURE_MPLANE)))
-            continue;
-        const QString name = QString::fromUtf8(reinterpret_cast<const char *>(capabilities.card),
-                                                strnlen(reinterpret_cast<const char *>(capabilities.card),
-                                                        sizeof capabilities.card));
-        cameras.append(QVariantMap{{"label", name.isEmpty() ? path : QString("%1 (%2)").arg(name, path)},
-                                   {"value", path}});
-    }
-    return cameras;
+    return CameraScanner::devices();
+}
+
+void Backend::attachCameraPreview(QObject *previewItem)
+{
+    auto *item = qobject_cast<CameraPreviewItem *>(previewItem);
+    if (!item || !scanner)
+        return;
+    connect(scanner, &CameraScanner::frameReady, item, &CameraPreviewItem::setFrame,
+            Qt::QueuedConnection);
+    connect(scanner, &CameraScanner::stopped, item, &CameraPreviewItem::clear,
+            Qt::QueuedConnection);
 }
 
 void Backend::scan(bool camera, const QString &device, const QString &exposure,
@@ -431,34 +456,25 @@ void Backend::scan(bool camera, const QString &device, const QString &exposure,
     if (busy)
         return;
     clear();
-    message = camera ? tr("Point the camera at a QR code. Press Esc in the preview to cancel.")
-                     : tr("Select the area containing the QR code.");
-    cameraCanceled = false;
-    QString cameraPath = device;
-    if (camera && cameraPath.isEmpty()) {
-        const auto cameras = cameraDevices();
-        if (!cameras.isEmpty())
-            cameraPath = cameras.first().toMap().value("value").toString();
+    if (camera) {
+        busy = true;
+        cameraActive = true;
+        cameraCanceled = false;
+        cameraDecoded.clear();
+        cameraError.clear();
+        cameraStatus = tr("Starting camera…");
+        message = tr("Point the camera at a QR code. Press Esc to cancel.");
+        emit changed();
+        scanner->start(device, exposure, resolution);
+        return;
     }
-    const QStringList arguments = camera ? QStringList{"_camera", cameraPath, exposure, resolution}
-                                         : QStringList{"_screen"};
-    auto *process = run(helper, arguments, {},
-        [this, camera](int code, const QByteArray &output, const QString &error) {
-            cameraProcess = nullptr;
+
+    message = tr("Select the area containing the QR code.");
+    run(helper, QStringList{"_screen"}, {},
+        [this](int code, const QByteArray &output, const QString &error) {
             QString decoded;
             QString problem = helperStatus(error);
-            if (cameraCanceled) {
-                if (problem.isEmpty())
-                    problem = tr("Camera scan canceled.");
-            } else if (code == 0 && camera) {
-                QByteArray data = output;
-                if (data.endsWith('\n'))
-                    data.chop(1);
-                if (data.isValidUtf8() && !data.contains('\0'))
-                    decoded = QString::fromUtf8(data);
-                else
-                    problem = tr("This QR code contains binary data.");
-            } else if (code == 0) {
+            if (code == 0) {
                 QXmlStreamReader xml(scanXml(output));
                 int count = 0;
                 while (!xml.atEnd()) {
@@ -491,31 +507,17 @@ void Backend::scan(bool camera, const QString &device, const QString &exposure,
                 remember(true, decoded);
                 finish(message);
             } else {
-                if (problem.isEmpty()) {
-                    problem = camera && code != 0
-                        ? tr("Could not start the camera preview. Check permissions or try another device.")
-                        : tr("No QR code was read.");
-                }
-                finish(problem);
+                finish(problem.isEmpty() ? tr("No QR code was read.") : problem);
             }
             emit captureFinished();
         });
-    if (camera && busy) {
-        cameraProcess = process;
-        emit changed();
-    }
 }
 
 void Backend::cancelCamera()
 {
-    if (cameraProcess && !cameraCanceled) {
+    if (cameraActive && !cameraCanceled) {
         cameraCanceled = true;
-        auto *process = cameraProcess;
-        stopProcess(process, SIGTERM);
-        QTimer::singleShot(2500, process, [process] {
-            if (process->state() != QProcess::NotRunning)
-                stopProcess(process, SIGKILL);
-        });
+        scanner->requestStop();
     }
 }
 
