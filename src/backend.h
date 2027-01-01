@@ -6,10 +6,13 @@
 #include <QVariantMap>
 #include <functional>
 
+class CameraScanner;
+
 class Backend : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool busy MEMBER busy NOTIFY changed)
     Q_PROPERTY(bool cameraRunning READ cameraRunning NOTIFY changed)
+    Q_PROPERTY(QString cameraStatus MEMBER cameraStatus NOTIFY changed)
     Q_PROPERTY(QString message MEMBER message NOTIFY changed)
     Q_PROPERTY(QString qrImage MEMBER qrImage NOTIFY changed)
     Q_PROPERTY(QString payload MEMBER payload NOTIFY changed)
@@ -25,6 +28,7 @@ public:
     Q_INVOKABLE bool barIconVisible() const;
     Q_INVOKABLE void setBarIconVisible(bool visible);
     Q_INVOKABLE QVariantList cameraDevices() const;
+    Q_INVOKABLE void attachCameraPreview(QObject *previewItem);
     QVariantMap cameraPreferences() const;
     Q_INVOKABLE void saveCameraPreferences(const QVariantMap &preferences);
     Q_INVOKABLE void create(const QString &type, const QVariantMap &values);
@@ -59,13 +63,17 @@ private:
     bool updateHistory(bool scans, const QString &value);
     void finish(const QString &status);
     void classify();
-    bool cameraRunning() const { return cameraProcess != nullptr; }
+    bool cameraRunning() const { return cameraActive; }
     QString helper;
     QString historyPath;
     QProcess *activeProcess = nullptr;
-    QProcess *cameraProcess = nullptr;
     QProcess *joinProcess = nullptr;
+    CameraScanner *scanner = nullptr;
+    bool cameraActive = false;
     bool cameraCanceled = false;
+    QString cameraDecoded;
+    QString cameraError;
+    QString cameraStatus;
     bool busy = false;
     QString message, qrImage, payload, kind, network, password;
 };

@@ -1,4 +1,6 @@
 #include "backend.h"
+#include "camerascanner.h"
+#include "qrdecoder.h"
 #include "theme.h"
 #include "translator.h"
 #include "wifijoin.h"
@@ -9,6 +11,7 @@
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQmlEngine>
 #include <QQuickStyle>
 #include <cstdlib>
 #include <unistd.h>
@@ -18,6 +21,8 @@ int main(int argc, char **argv)
     const QString action = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QString();
     if (action == "_wifi-join")
         return wifiJoinMain();
+    if (action == "_decode-image")
+        return QrDecoder::decodeImageFileMain(argc, argv);
     if (!action.isEmpty() && action != "menu" && action != "open") {
         const QString self = QFile::symLinkTarget("/proc/self/exe");
         const QDir bin = QFileInfo(self).absoluteDir();
@@ -36,6 +41,8 @@ int main(int argc, char **argv)
     app.setApplicationName("QR Handler");
     app.setDesktopFileName("qr-handler");
     QQuickStyle::setStyle("Material");
+
+    qmlRegisterType<CameraPreviewItem>("QrHandler", 1, 0, "CameraPreview");
 
     Theme theme;
     Translator translator;

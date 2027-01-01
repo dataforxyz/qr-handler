@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Controls.Basic as Basic
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import QrHandler 1.0
 
 ApplicationWindow {
     id: window
@@ -46,7 +47,7 @@ ApplicationWindow {
     property var cameraPreferences: backend.cameraPreferences
     readonly property bool cameraReady: cameraPreferences.device !== "custom" ||
         cameraPreferences.customPath.trim().length > 0
-    readonly property bool dialogOpen: help.visible || expandedQr.visible || cameraSettings.visible || savedWifiDialog.visible || historyDialog.visible
+    readonly property bool dialogOpen: help.visible || expandedQr.visible || cameraSettings.visible || cameraPreviewDialog.visible || savedWifiDialog.visible || historyDialog.visible
     readonly property bool editing: activeFocusItem instanceof TextInput || activeFocusItem instanceof TextEdit
     readonly property var tabs: [qsTr("Scan"), qsTr("Create"), qsTr("Share Wi-Fi")]
     readonly property var types: [
@@ -264,7 +265,7 @@ ApplicationWindow {
         onActivated: backend.copy(false)
     }
     Shortcut { sequence: "Ctrl+Q"; onActivated: window.close() }
-    Shortcut { sequence: "Escape"; enabled: backend.cameraRunning && !window.dialogOpen; onActivated: backend.cancelCamera() }
+    Shortcut { sequence: "Escape"; enabled: backend.cameraRunning; onActivated: backend.cancelCamera() }
     Shortcut { sequence: "F1"; enabled: !window.dialogOpen; onActivated: help.open() }
     Shortcut {
         sequence: "?"
@@ -415,6 +416,134 @@ ApplicationWindow {
         smooth: false
         cache: false
         Accessible.name: qsTr("Generated QR code")
+    }
+
+    Dialog {
+        id: cameraPreviewDialog
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(window.width - 36, 760)
+        height: Math.min(window.height - 36, 560)
+        padding: window.compact ? 14 : 18
+        modal: true
+        header: null
+        closePolicy: Popup.NoAutoClose
+        visible: backend.cameraRunning
+        background: Rectangle {
+            color: window.panel
+            border.color: window.line
+            radius: theme.radius
+        }
+        Overlay.modal: Rectangle { color: "#aa000000" }
+        contentItem: ColumnLayout {
+            spacing: 12
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Camera scan")
+                    color: theme.foreground
+                    font.pixelSize: 19
+                    font.weight: Font.DemiBold
+                }
+                Rectangle {
+                    visible: backend.cameraStatus.length > 0
+                    radius: theme.radius
+                    color: window.accentWash
+                    border.color: window.line
+                    implicitHeight: 28
+                    implicitWidth: cameraStatusLabel.implicitWidth + 18
+                    Label {
+                        id: cameraStatusLabel
+                        anchors.centerIn: parent
+                        text: backend.cameraStatus
+                        color: theme.foreground
+                        font.pixelSize: 12
+                        font.weight: Font.Medium
+                    }
+                }
+            }
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                color: "#000000"
+                radius: theme.radius
+                border.color: window.line
+                clip: true
+
+                CameraPreview {
+                    id: liveCameraPreview
+                    anchors.fill: parent
+                    anchors.margins: 1
+                    mirrored: mirrorPreviewToggle.checked
+                    Component.onCompleted: backend.attachCameraPreview(liveCameraPreview)
+                }
+
+                // Subtle center viewfinder brackets to help frame QR codes.
+                Canvas {
+                    id: viewfinderGuide
+                    anchors.fill: parent
+                    visible: liveCameraPreview.hasFrame
+                    onPaint: {
+                        const ctx = getContext("2d")
+                        ctx.clearRect(0, 0, width, height)
+                        const side = Math.min(width, height) * 0.62
+                        const left = (width - side) / 2
+                        const top = (height - side) / 2
+                        const arm = Math.max(18, Math.min(34, side * 0.14))
+                        ctx.strokeStyle = theme.accent
+                        ctx.globalAlpha = 0.78
+                        ctx.lineWidth = 3
+                        ctx.lineCap = "round"
+                        ctx.beginPath()
+                        // Top-left
+                        ctx.moveTo(left, top + arm); ctx.lineTo(left, top); ctx.lineTo(left + arm, top)
+                        // Top-right
+                        ctx.moveTo(left + side - arm, top); ctx.lineTo(left + side, top); ctx.lineTo(left + side, top + arm)
+                        // Bottom-left
+                        ctx.moveTo(left, top + side - arm); ctx.lineTo(left, top + side); ctx.lineTo(left + arm, top + side)
+                        // Bottom-right
+                        ctx.moveTo(left + side - arm, top + side); ctx.lineTo(left + side, top + side); ctx.lineTo(left + side, top + side - arm)
+                        ctx.stroke()
+                    }
+                    onWidthChanged: requestPaint()
+                    onHeightChanged: requestPaint()
+                    Connections { target: theme; function onChanged() { viewfinderGuide.requestPaint() } }
+                }
+
+                ColumnLayout {
+                    anchors.centerIn: parent
+                    spacing: 10
+                    visible: !liveCameraPreview.hasFrame
+                    BusyIndicator {
+                        Layout.alignment: Qt.AlignHCenter
+                        running: visible
+                    }
+                    Label {
+                        Layout.alignment: Qt.AlignHCenter
+                        text: backend.cameraStatus || qsTr("Starting camera…")
+                        color: "#ffffff"
+                        font.pixelSize: 13
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                CheckBox {
+                    id: mirrorPreviewToggle
+                    checked: true
+                    leftPadding: 0
+                    text: qsTr("Mirror preview")
+                }
+                Item { Layout.fillWidth: true }
+                Action {
+                    text: qsTr("Cancel")
+                    onClicked: backend.cancelCamera()
+                }
+            }
+        }
     }
 
     Dialog {
