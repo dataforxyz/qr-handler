@@ -76,7 +76,7 @@ private:
     void runCapture(QString device, QString exposure, QString resolution);
     void runDecoder();
     void submitFrame(std::vector<uint8_t> &&gray, int width, int height, const QImage &preview);
-    bool runLibcamera(const QString &cameraId, const QString &exposure,
+    bool runLibcamera(const QString &cameraId, bool allowFallback, const QString &exposure,
                       int reqW, int reqH, QString &error, bool &busyError);
     bool runV4l2(const QString &devicePath, const QString &exposure,
                  int reqW, int reqH, QString &error);
@@ -86,7 +86,6 @@ private:
     std::atomic<bool> m_foundResult{false};
 
     std::thread m_captureThread;
-    std::thread m_decodeThread;
 
     std::mutex m_frameMutex;
     std::condition_variable m_frameCv;

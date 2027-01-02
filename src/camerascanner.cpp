@@ -464,7 +464,6 @@ void CameraScanner::start(const QString &device, const QString &exposure, const 
     }
     m_lastPreviewTime = Clock::time_point{};
 
-    m_decodeThread = std::thread(&CameraScanner::runDecoder, this);
     m_captureThread = std::thread(&CameraScanner::runCapture, this, device, exposure, resolution);
 }
 
@@ -480,8 +479,6 @@ void CameraScanner::stop()
     m_frameCv.notify_all();
     if (m_captureThread.joinable())
         m_captureThread.join();
-    if (m_decodeThread.joinable())
-        m_decodeThread.join();
     m_running.store(false);
 }
 
@@ -528,11 +525,11 @@ void CameraScanner::runDecoder()
         const QrDecodeResult res = QrDecoder::decodeGrayscale(gray.data(), w, h, w);
         if (res.found && !m_stopRequested.load()) {
             m_foundResult.store(true);
-            m_stopRequested.store(true);
             if (res.binary)
                 emit failed(QCoreApplication::translate("Backend", "This QR code contains binary data."));
             else
                 emit decoded(res.text);
+            m_stopRequested.store(true);
             break;
         }
     }
@@ -564,6 +561,8 @@ void CameraScanner::runCapture(QString device, QString exposure, QString resolut
         return;
     }
 
+    std::thread decodeThread(&CameraScanner::runDecoder, this);
+
     QString lastError;
     bool ranOk = false;
 
@@ -574,7 +573,7 @@ void CameraScanner::runCapture(QString device, QString exposure, QString resolut
         if (candidate.startsWith("libcamera:")) {
             bool busyError = false;
             const QString camId = candidate.mid(10);
-            if (runLibcamera(camId, effectiveExposure, reqW, reqH, lastError, busyError)) {
+            if (runLibcamera(camId, autoSelect, effectiveExposure, reqW, reqH, lastError, busyError)) {
                 ranOk = true;
                 break;
             }
@@ -596,6 +595,10 @@ void CameraScanner::runCapture(QString device, QString exposure, QString resolut
 
     m_stopRequested.store(true);
     m_frameCv.notify_all();
+    // Wait for the decoder thread to finish emitting any queued decoded()/failed()
+    // signal before emitting stopped(), so the UI receives results strictly in order.
+    if (decodeThread.joinable())
+        decodeThread.join();
     m_running.store(false);
 
     if (!m_foundResult.load() && !ranOk && !lastError.isEmpty())
@@ -603,12 +606,13 @@ void CameraScanner::runCapture(QString device, QString exposure, QString resolut
     emit stopped();
 }
 
-bool CameraScanner::runLibcamera(const QString &cameraId, const QString &exposure,
+bool CameraScanner::runLibcamera(const QString &cameraId, bool allowFallback, const QString &exposure,
                                  int reqW, int reqH, QString &error, bool &busyError)
 {
     busyError = false;
 #ifndef HAVE_LIBCAMERA
     Q_UNUSED(cameraId);
+    Q_UNUSED(allowFallback);
     Q_UNUSED(exposure);
     Q_UNUSED(reqW);
     Q_UNUSED(reqH);
@@ -617,6 +621,11 @@ bool CameraScanner::runLibcamera(const QString &cameraId, const QString &exposur
 #else
     using namespace libcamera;
     ensureSoftIspCpuMode();
+
+    if (!allowFallback && cameraId.isEmpty()) {
+        error = QCoreApplication::translate("Backend", "Camera device is unavailable: %1").arg(cameraId);
+        return false;
+    }
 
     // First probe the camera model & controls so we know whether it supports
     // native libcamera exposure controls or SoftISP subdev exposure bracketing.
@@ -631,7 +640,7 @@ bool CameraScanner::runLibcamera(const QString &cameraId, const QString &exposur
             return false;
         }
         std::shared_ptr<Camera> probeCam = probeCm->get(cameraId.toStdString());
-        if (!probeCam && !probeCm->cameras().empty())
+        if (!probeCam && allowFallback && !probeCm->cameras().empty())
             probeCam = probeCm->cameras().front();
         if (!probeCam) {
             probeCm->stop();
@@ -724,7 +733,7 @@ bool CameraScanner::runLibcamera(const QString &cameraId, const QString &exposur
     }
 
     std::shared_ptr<Camera> cam = cm->get(cameraId.toStdString());
-    if (!cam && !cm->cameras().empty())
+    if (!cam && allowFallback && !cm->cameras().empty())
         cam = cm->cameras().front();
     if (!cam) {
         cm->stop();
